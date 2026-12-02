@@ -1,0 +1,204 @@
+/**
+ * Funciones que llama el frontend con google.script.run.
+ * Todas reciben el token de sesión como primer argumento.
+ */
+
+function exerciseOut_(e) {
+  return {
+    id: String(e.id), modalidad_id: String(e.modalidad_id), grupo: String(e.grupo || 'Otros'),
+    nombre: String(e.nombre), metrica: METRICS.indexOf(e.metrica) >= 0 ? e.metrica : 'peso_reps',
+    objetivo: String(e.objetivo || '')
+  };
+}
+
+function setOut_(s) {
+  return {
+    id: String(s.id), session_id: String(s.session_id), exercise_id: String(s.exercise_id), n: num_(s.n),
+    peso_kg: num_(s.peso_kg), reps: num_(s.reps), rir: num_(s.rir),
+    distancia_km: num_(s.distancia_km), tiempo_s: num_(s.tiempo_s), ts: iso_(s.ts)
+  };
+}
+
+function sessionOut_(s) {
+  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin) };
+}
+
+/** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
+function apiBootstrap(token) {
+  var user = requireUser_(token);
+  var modalities = readRows_('modalities')
+    .filter(function (m) { return bool_(m.activo); })
+    .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+    .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; });
+  var exercises = readRows_('exercises')
+    .filter(function (e) { return bool_(e.activo); })
+    .map(exerciseOut_);
+
+  var open = null;
+  readRows_('sessions').forEach(function (s) {
+    if (String(s.user_id) !== String(user.id) || s.fin) return;
+    if (!open || new Date(s.inicio) > new Date(open.inicio)) open = s;
+  });
+  // Una sesión abierta hace más de 18 h se considera abandonada.
+  if (open && Date.now() - new Date(open.inicio).getTime() > 18 * 3600000) open = null;
+
+  var sets = [];
+  if (open) {
+    sets = readRows_('sets')
+      .filter(function (s) { return String(s.session_id) === String(open.id); })
+      .map(setOut_);
+  }
+  return {
+    user: publicUser_(user), modalities: modalities, exercises: exercises,
+    session: open ? sessionOut_(open) : null, sets: sets,
+    aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
+  };
+}
+
+function apiStartSession(token, modalidadId) {
+  var user = requireUser_(token);
+  var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(modalidadId); })[0];
+  if (!mod) throw new Error('Modalidad no encontrada.');
+  return withLock_(function () {
+    // Cierra cualquier sesión que el usuario hubiese dejado abierta.
+    readRows_('sessions').forEach(function (s) {
+      if (String(s.user_id) === String(user.id) && !s.fin) updateById_('sessions', s.id, { fin: new Date() });
+    });
+    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '' };
+    appendRows_('sessions', [s]);
+    return sessionOut_(s);
+  });
+}
+
+function apiFinishSession(token, sessionId) {
+  var user = requireUser_(token);
+  var s = ownSession_(user, sessionId);
+  withLock_(function () { updateById_('sessions', s.id, { fin: new Date() }); });
+  return { ok: true };
+}
+
+function ownSession_(user, sessionId) {
+  var s = readRows_('sessions').filter(function (x) { return String(x.id) === String(sessionId); })[0];
+  if (!s || String(s.user_id) !== String(user.id)) throw new Error('Sesión no encontrada.');
+  return s;
+}
+
+/**
+ * Series de la última sesión (anterior a la actual) en la que el usuario hizo
+ * este ejercicio. El frontend precarga la serie n con la serie n de esa vez.
+ */
+function apiLastSets(token, exerciseId, currentSessionId) {
+  var user = requireUser_(token);
+  return lastSets_(user.id, exerciseId, currentSessionId);
+}
+
+function lastSets_(userId, exerciseId, currentSessionId) {
+  var cache = CacheService.getScriptCache();
+  var key = 'last:' + userId + ':' + exerciseId + ':' + (currentSessionId || '');
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+
+  var mine = readRows_('sets').filter(function (s) {
+    return String(s.user_id) === String(userId) && String(s.exercise_id) === String(exerciseId) &&
+      String(s.session_id) !== String(currentSessionId || '');
+  });
+  var result = { fecha: null, sets: [] };
+  if (mine.length) {
+    var latest = mine.reduce(function (a, b) { return new Date(b.ts) > new Date(a.ts) ? b : a; });
+    var sets = mine.filter(function (s) { return String(s.session_id) === String(latest.session_id); })
+      .map(setOut_).sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+    result = { fecha: iso_(latest.ts), sets: sets };
+  }
+  cache.put(key, JSON.stringify(result), 21600);
+  return result;
+}
+
+function clearLastCache_(userId, exerciseId, sessionId) {
+  CacheService.getScriptCache().removeAll([
+    'last:' + userId + ':' + exerciseId + ':' + sessionId,
+    'last:' + userId + ':' + exerciseId + ':'
+  ]);
+}
+
+function clean_(v, min, max, decimals) {
+  var n = num_(v);
+  if (n === null) return '';
+  if (n < min || n > max) throw new Error('Valor fuera de rango: ' + v);
+  var f = Math.pow(10, decimals);
+  return Math.round(n * f) / f;
+}
+
+/**
+ * Guarda una o varias series (por ejemplo "repetir ×3").
+ * Ignora ids ya guardados, así un reintento no duplica.
+ */
+function apiSaveSets(token, sessionId, sets) {
+  var user = requireUser_(token);
+  ownSession_(user, sessionId);
+  if (!sets || !sets.length) return { saved: [] };
+  if (sets.length > 20) throw new Error('Demasiadas series en un envío.');
+  var exIds = {};
+  readRows_('exercises').forEach(function (e) { exIds[String(e.id)] = true; });
+
+  var rows = sets.map(function (s) {
+    if (!s.id || !/^[A-Za-z0-9-]{8,64}$/.test(String(s.id))) throw new Error('Id de serie inválido.');
+    if (!exIds[String(s.exercise_id)]) throw new Error('Ejercicio no encontrado.');
+    return {
+      id: String(s.id), session_id: String(sessionId), user_id: user.id, exercise_id: String(s.exercise_id),
+      n: clean_(s.n, 1, 100, 0), peso_kg: clean_(s.peso_kg, 0, 1000, 2), reps: clean_(s.reps, 0, 1000, 0),
+      rir: clean_(s.rir, 0, 10, 0), distancia_km: clean_(s.distancia_km, 0, 500, 3),
+      tiempo_s: clean_(s.tiempo_s, 0, 86400, 0), ts: s.ts ? new Date(s.ts) : new Date()
+    };
+  });
+
+  var saved = withLock_(function () {
+    var seen = recentIds_('sets', 2000);
+    var fresh = rows.filter(function (r) { return !seen[r.id]; });
+    appendRows_('sets', fresh);
+    return rows.map(function (r) { return r.id; });
+  });
+  var touched = {};
+  rows.forEach(function (r) { touched[r.exercise_id] = true; });
+  Object.keys(touched).forEach(function (ex) { clearLastCache_(user.id, ex, sessionId); });
+  return { saved: saved };
+}
+
+function apiDeleteSet(token, setId) {
+  var user = requireUser_(token);
+  var s = readRows_('sets').filter(function (x) { return String(x.id) === String(setId); })[0];
+  if (!s) return { ok: true }; // ya no existe (quizá nunca llegó a guardarse)
+  if (String(s.user_id) !== String(user.id)) throw new Error('No puedes borrar series de otro usuario.');
+  withLock_(function () { deleteById_('sets', setId); });
+  clearLastCache_(user.id, s.exercise_id, s.session_id);
+  return { ok: true };
+}
+
+/** Agrega un ejercicio al catálogo compartido. Detecta duplicados por nombre. */
+function apiAddExercise(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var nombre = String(data.nombre || '').trim();
+  var grupo = String(data.grupo || 'Otros').trim().slice(0, 40) || 'Otros';
+  var metrica = String(data.metrica || '');
+  if (nombre.length < 2 || nombre.length > 60) throw new Error('El nombre debe tener entre 2 y 60 caracteres.');
+  if (METRICS.indexOf(metrica) < 0) throw new Error('Tipo de medida inválido.');
+  var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(data.modalidad_id); })[0];
+  if (!mod) throw new Error('Modalidad no encontrada.');
+
+  return withLock_(function () {
+    var dup = readRows_('exercises').filter(function (e) {
+      return String(e.modalidad_id) === String(mod.id) && norm_(e.nombre) === norm_(nombre);
+    })[0];
+    if (dup) {
+      if (!bool_(dup.activo)) updateById_('exercises', dup.id, { activo: true });
+      return { exercise: exerciseOut_(dup), existed: true };
+    }
+    var e = {
+      id: mod.id + '-' + slug_(nombre) + '-' + uuid_().slice(0, 4), modalidad_id: mod.id, grupo: grupo,
+      nombre: nombre, metrica: metrica, objetivo: String(data.objetivo || '').trim().slice(0, 30),
+      activo: true, creado_por: user.id, creado: new Date()
+    };
+    appendRows_('exercises', [e]);
+    return { exercise: exerciseOut_(e), existed: false };
+  });
+}

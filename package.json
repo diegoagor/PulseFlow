@@ -1,0 +1,11 @@
+{
+  "name": "pulseflow",
+  "private": true,
+  "description": "App de entrenamiento sobre Google Apps Script + Google Sheets",
+  "scripts": {
+    "test": "node test/server.test.js",
+    "test:ui": "node test/ui.test.js",
+    "push": "clasp push",
+    "deploy": "clasp push && clasp deploy --deploymentId $DEPLOYMENT_ID --description \"$(git log -1 --format=%s)\""
+  }
+}

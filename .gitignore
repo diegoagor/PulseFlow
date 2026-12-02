@@ -1,0 +1,5 @@
+# Configuración local de clasp (cada uno tiene su scriptId) y credenciales
+.clasp.json
+.clasprc.json
+node_modules/
+test/screenshots/
