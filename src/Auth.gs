@@ -98,6 +98,9 @@ function apiLogin(userId, pin) {
   if (fails >= 5) throw new Error('Demasiados intentos. Espera 15 minutos.');
   var user = findUser_(userId);
   if (!user) throw new Error('Usuario no encontrado.');
+  if (!String(user.salt || '') || !String(user.pin_hash || '')) {
+    throw new Error('El PIN de este usuario está dañado en el Sheet (falta pin_hash o salt). Hay que restablecerlo.');
+  }
   if (hashPin_(String(pin || ''), user.salt) !== user.pin_hash) {
     cache.put(failKey, String(fails + 1), 900);
     throw new Error('PIN incorrecto.');
