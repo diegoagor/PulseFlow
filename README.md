@@ -9,10 +9,12 @@ Versión 1: pantalla de **Entreno** para pocos usuarios de confianza. Dieta y Pr
 | Función | Cómo |
 | --- | --- |
 | Tipos de entreno | Gym (pesas y máquinas), Gym en casa, CrossFit y Running/maratón. Cada uno tiene su catálogo de ejercicios por grupo. |
-| Selector con etiquetas | Filtra combinando etiquetas: músculo (Pecho, Espalda, Piernas…), tipo (Push, Pull) y material (Barra, Mancuernas, Máquina, Polea, Peso corporal…). Dentro de una fila suman (Barra **o** Mancuernas) y entre filas se combinan (Espalda **y** Pull **y** Barra). Cada etiqueta muestra cuántos ejercicios quedan, y las que dejarían la lista vacía se ocultan. Arriba salen tus ejercicios recientes. |
+| Selector con etiquetas | Filtra combinando etiquetas: músculo (Pecho, Espalda, Piernas…), tipo (Push, Pull) y material (Barra, Mancuernas, Máquina, Polea, Peso corporal…). Dentro de una fila suman (Barra **o** Mancuernas) y entre filas se combinan (Espalda **y** Pull **y** Barra). Cada etiqueta muestra cuántos ejercicios quedan, y las que dejarían la lista vacía se ocultan. Arriba salen tus ejercicios recientes. La fila de músculos se desliza en horizontal; tipo y material están en "Filtros", para que la lista tenga espacio. |
 | Catálogo editable | En `src/Seed.gs` o directamente en las pestañas `Modalidades` y `Ejercicios` del Sheet. Desde la app puedes crear ejercicios nuevos, y antes de crearlos se buscan duplicados. |
 | Precarga | Al elegir un ejercicio, la serie *n* se rellena con la serie *n* de la última vez. Dentro de la sesión, con la serie anterior. |
 | Edición rápida | Botones −/+ con salto configurable (+1, +2,5, +5, +10 kg; en lb, +2,5 a +25) y teclado numérico propio al tocar el número. |
+| Editar series | Lápiz ✎ en cada serie de la sesión: la carga en el formulario ("Editando serie N") y "Guardar cambios" la corrige, también en el Sheet. Funciona aunque la serie aún no se haya enviado. |
+| Progreso | Pestaña con atajos de 7, 14, 30 y 90 días o Todo: sesiones, días, series y volumen; los ejercicios que más y menos evolucionaron (mejor serie, comparada como 1RM estimado, de la primera a la última sesión del periodo); gráfica del peso máximo por sesión de cada ejercicio; y lista de sesiones desplegable. |
 | Repetir serie | "Repetir última" con multiplicador ×1 a ×4: guarda copias sin reescribir nada. |
 | Tipos de medida | Peso + reps + RIR, solo reps, tiempo, o distancia + tiempo (con ritmo /km). |
 | Insights diarios | Reglas fijas, sin IA y sin coste. Se calculan una vez al día y se guardan en la pestaña `Insights`. Ver [Insights diarios](#insights-diarios). |
@@ -186,13 +188,13 @@ La v1 está pensada para pocas personas de confianza:
 node test/server.test.js
 ```
 
-Ejecuta 29 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights y las etiquetas.
+Ejecuta 31 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights y las etiquetas.
 
 ```bash
 node test/ui.test.js
 ```
 
-Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, filtros por etiquetas, ejercicio nuevo e insights. Deja capturas en `test/screenshots/`.
+Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, editar series, filtros por etiquetas, ejercicio nuevo, insights y Progreso. Deja capturas en `test/screenshots/`.
 
 Las simulaciones no sustituyen probar en Apps Script real: los locks, la caché y la API de Claude solo se comportan de verdad allí.
 
@@ -210,5 +212,4 @@ Sin estos secrets, el job de deploy se omite.
 
 - Dieta e InBody/Progreso en la app (los diseños ya existen en el mockup). Hoy el InBody se carga a mano en el Sheet.
 - Insights que crucen InBody con el historial para ver qué ejercicios dan más progreso.
-- Historial y gráficas por ejercicio.
 - Login real y separación de datos para muchas cuentas.
