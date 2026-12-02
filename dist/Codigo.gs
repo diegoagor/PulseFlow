@@ -1,0 +1,991 @@
+// PulseFlow — archivo generado por scripts/build-single.js. No lo edites a mano:
+// edita src/ en el repo y vuelve a generarlo.
+
+// ===== Config.gs =====
+/**
+ * Configuración general: pestañas del Sheet y valores por defecto.
+ *
+ * Las pestañas se leen por NOMBRE DE COLUMNA (fila 1), así que puedes
+ * reordenar columnas o agregar columnas nuevas en el Sheet sin romper nada.
+ * No cambies los nombres de las columnas listadas aquí.
+ */
+var SHEETS = {
+  users: {
+    name: 'Usuarios',
+    headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado']
+  },
+  modalities: {
+    name: 'Modalidades',
+    headers: ['id', 'nombre', 'metrica_default', 'orden', 'activo']
+  },
+  exercises: {
+    name: 'Ejercicios',
+    headers: ['id', 'modalidad_id', 'grupo', 'nombre', 'metrica', 'objetivo', 'activo', 'creado_por', 'creado']
+  },
+  sessions: {
+    name: 'Sesiones',
+    headers: ['id', 'user_id', 'modalidad_id', 'inicio', 'fin']
+  },
+  sets: {
+    name: 'Series',
+    headers: ['id', 'session_id', 'user_id', 'exercise_id', 'n', 'peso_kg', 'reps', 'rir', 'distancia_km', 'tiempo_s', 'ts']
+  },
+  aiLog: {
+    name: 'AiLog',
+    headers: ['ts', 'user_id', 'tipo', 'modelo', 'tokens_in', 'tokens_out', 'cache_read', 'stop_reason']
+  }
+};
+
+/**
+ * Tipos de medida de un ejercicio:
+ *  - peso_reps:        peso + repeticiones + RIR (press banca, sentadilla...)
+ *  - reps:             solo repeticiones (flexiones, dominadas sin lastre...)
+ *  - tiempo:           duración (plancha, comba...)
+ *  - distancia_tiempo: distancia + duración (rodaje, remo ergómetro...)
+ */
+var METRICS = ['peso_reps', 'reps', 'tiempo', 'distancia_tiempo'];
+
+var DEFAULTS = {
+  CLAUDE_MODEL: 'claude-opus-5-5',
+  CLAUDE_EFFORT: 'low',
+  AI_DAILY_LIMIT: '30',
+  TOKEN_DAYS: '30'
+};
+
+/** Lee una Script Property con valor por defecto. */
+function prop_(key) {
+  var v = PropertiesService.getScriptProperties().getProperty(key);
+  return v === null || v === '' ? (DEFAULTS[key] !== undefined ? DEFAULTS[key] : null) : v;
+}
+
+
+// ===== Db.gs =====
+/**
+ * Acceso al Google Sheet.
+ *
+ * Reglas de concurrencia (varios usuarios cargando a la vez):
+ *  - Toda escritura pasa por withLock_() (LockService a nivel script).
+ *  - Las series solo se AGREGAN como filas nuevas; nunca se reescriben rangos
+ *    compartidos.
+ *  - Cada serie trae un id generado en el cliente: si un reintento la manda dos
+ *    veces, la segunda se ignora.
+ */
+
+/**
+ * El Sheet donde se guardan los datos: el Sheet al que está ligado el script,
+ * o el de la Script Property SPREADSHEET_ID si la defines.
+ */
+function db_() {
+  var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('El script no está ligado a un Sheet. Créalo desde el Sheet (Extensiones > Apps Script) o define SPREADSHEET_ID en Script Properties.');
+  return ss;
+}
+
+/** Devuelve la pestaña; si no existe, la crea con sus encabezados. */
+function sheet_(key) {
+  var def = SHEETS[key];
+  var ss = db_();
+  var sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** Devuelve los encabezados reales de la pestaña (fila 1). */
+function headers_(sh) {
+  var lastCol = sh.getLastColumn();
+  if (lastCol < 1) return [];
+  return sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+}
+
+/** Lee todas las filas como objetos {columna: valor}. */
+function readRows_(key) {
+  var sh = sheet_(key);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var hs = headers_(sh);
+  var values = sh.getRange(2, 1, last - 1, hs.length).getValues();
+  var out = [];
+  for (var r = 0; r < values.length; r++) {
+    var row = values[r];
+    if (row.join('') === '') continue; // fila vacía
+    var o = { _row: r + 2 };
+    for (var c = 0; c < hs.length; c++) if (hs[c]) o[hs[c]] = row[c];
+    out.push(o);
+  }
+  return out;
+}
+
+/** Agrega filas al final. Llamar SIEMPRE dentro de withLock_(). */
+function appendRows_(key, objs) {
+  if (!objs.length) return;
+  var sh = sheet_(key);
+  var hs = headers_(sh);
+  var rows = objs.map(function (o) {
+    return hs.map(function (h) { return o[h] === undefined || o[h] === null ? '' : o[h]; });
+  });
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, hs.length).setValues(rows);
+}
+
+/** Busca la fila por id y aplica los campos de patch. Llamar dentro de withLock_(). */
+function updateById_(key, id, patch) {
+  var sh = sheet_(key);
+  var hs = headers_(sh);
+  var idCol = hs.indexOf('id') + 1;
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var ids = sh.getRange(2, idCol, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) {
+      Object.keys(patch).forEach(function (k) {
+        var c = hs.indexOf(k);
+        if (c >= 0) sh.getRange(i + 2, c + 1).setValue(patch[k]);
+      });
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Borra la fila con ese id. Llamar dentro de withLock_(). */
+function deleteById_(key, id) {
+  var sh = sheet_(key);
+  var hs = headers_(sh);
+  var idCol = hs.indexOf('id') + 1;
+  var last = sh.getLastRow();
+  if (last < 2) return false;
+  var ids = sh.getRange(2, idCol, last - 1, 1).getValues();
+  for (var i = ids.length - 1; i >= 0; i--) {
+    if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 2); return true; }
+  }
+  return false;
+}
+
+/** Lee los ids de las últimas n filas (para evitar duplicados por reintentos). */
+function recentIds_(key, n) {
+  var sh = sheet_(key);
+  var hs = headers_(sh);
+  var idCol = hs.indexOf('id') + 1;
+  var last = sh.getLastRow();
+  if (last < 2) return {};
+  var start = Math.max(2, last - n + 1);
+  var vals = sh.getRange(start, idCol, last - start + 1, 1).getValues();
+  var seen = {};
+  vals.forEach(function (v) { seen[String(v[0])] = true; });
+  return seen;
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('El servidor está ocupado. Reintenta en unos segundos.');
+  try {
+    var result = fn();
+    SpreadsheetApp.flush();
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function uuid_() { return Utilities.getUuid(); }
+
+/** Normaliza nombres para detectar duplicados: minúsculas, sin tildes ni símbolos. */
+function norm_(s) {
+  return String(s || '').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function slug_(s) { return norm_(s).replace(/ /g, '-'); }
+
+function iso_(d) {
+  if (!d) return '';
+  if (Object.prototype.toString.call(d) === '[object Date]') return d.toISOString();
+  return String(d);
+}
+
+function num_(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  var n = Number(v);
+  return isNaN(n) ? null : n;
+}
+
+function bool_(v) {
+  if (v === '' || v === null || v === undefined) return true; // vacío = activo
+  if (typeof v === 'boolean') return v;
+  var s = String(v).toLowerCase();
+  return !(s === 'false' || s === 'no' || s === '0' || s === 'falso');
+}
+
+
+// ===== Seed.gs =====
+/**
+ * CATÁLOGO INICIAL DE EJERCICIOS — edítalo libremente.
+ *
+ * Formato de cada ejercicio:   'Nombre'  o  'Nombre|metrica'  o  'Nombre|metrica|objetivo'
+ *   metrica: peso_reps | reps | tiempo | distancia_tiempo
+ *            (si no la pones, se usa la metrica_default de la modalidad)
+ *   objetivo: texto libre, ej. '3 × 6–8' o '5 km'
+ *
+ * Después de editar, ejecuta syncCatalog() desde el editor de Apps Script:
+ * agrega lo que falte y NO duplica ni borra nada. También puedes editar
+ * directamente las pestañas "Modalidades" y "Ejercicios" del Sheet
+ * (poner activo = FALSE oculta un ejercicio sin borrar su historial).
+ */
+var SEED_CATALOG = [
+  {
+    id: 'gym', nombre: 'Gym: pesas y máquinas', metrica: 'peso_reps',
+    grupos: {
+      'Pecho': ['Press banca con barra|peso_reps|4 × 6–8', 'Press inclinado con mancuernas|peso_reps|3 × 8–10',
+        'Press de pecho en máquina|peso_reps|3 × 6–8', 'Aperturas en polea|peso_reps|3 × 12', 'Fondos en paralelas|reps'],
+      'Espalda': ['Dominadas|reps', 'Jalón al pecho|peso_reps|3 × 8–10', 'Remo con barra|peso_reps|3 × 8',
+        'Remo en máquina|peso_reps|3 × 8–10', 'Remo con mancuerna|peso_reps|3 × 10', 'Peso muerto|peso_reps|3 × 5'],
+      'Hombros': ['Press militar con barra|peso_reps|3 × 6–8', 'Press de hombro en máquina|peso_reps|3 × 8–10',
+        'Elevaciones laterales|peso_reps|3 × 12–15', 'Face pull|peso_reps|3 × 15'],
+      'Brazos': ['Curl con barra|peso_reps|3 × 10', 'Curl martillo|peso_reps|3 × 10–12',
+        'Extensión de tríceps en polea|peso_reps|3 × 12', 'Press francés|peso_reps|3 × 10'],
+      'Piernas': ['Sentadilla con barra|peso_reps|4 × 5–6', 'Prensa de piernas|peso_reps|3 × 8–10',
+        'Peso muerto rumano|peso_reps|3 × 8', 'Extensión de cuádriceps|peso_reps|3 × 12', 'Curl femoral|peso_reps|3 × 12',
+        'Zancadas con mancuernas|peso_reps|3 × 10', 'Hip thrust|peso_reps|3 × 10', 'Elevación de gemelos|peso_reps|3 × 15'],
+      'Core': ['Plancha|tiempo', 'Crunch en polea|peso_reps|3 × 15', 'Elevación de piernas colgado|reps'],
+      'Cardio': ['Cinta|distancia_tiempo', 'Bicicleta estática|distancia_tiempo', 'Remo ergómetro|distancia_tiempo', 'Elíptica|tiempo']
+    }
+  },
+  {
+    id: 'casa', nombre: 'Gym en casa', metrica: 'reps',
+    grupos: {
+      'Tren superior': ['Flexiones', 'Flexiones diamante', 'Fondos en silla', 'Dominadas en barra de puerta',
+        'Remo con mancuerna|peso_reps', 'Press de hombro con mancuernas|peso_reps', 'Curl con mancuernas|peso_reps'],
+      'Tren inferior': ['Sentadilla', 'Sentadilla goblet|peso_reps', 'Zancadas', 'Puente de glúteos', 'Sentadilla búlgara'],
+      'Core': ['Plancha|tiempo', 'Plancha lateral|tiempo', 'Mountain climbers', 'Hollow hold|tiempo'],
+      'Cardio': ['Burpees', 'Saltos de comba|tiempo', 'Jumping jacks']
+    }
+  },
+  {
+    id: 'crossfit', nombre: 'CrossFit', metrica: 'peso_reps',
+    grupos: {
+      'Halterofilia': ['Clean', 'Power clean', 'Snatch', 'Clean and jerk', 'Thruster', 'Push press'],
+      'Fuerza': ['Back squat', 'Front squat', 'Deadlift', 'Overhead squat'],
+      'Gimnásticos': ['Pull-ups|reps', 'Toes to bar|reps', 'Muscle-ups|reps', 'Handstand push-ups|reps',
+        'Box jumps|reps', 'Wall balls'],
+      'Monoestructural': ['Remo|distancia_tiempo', 'Assault bike|tiempo', 'Double unders|reps', 'Carrera|distancia_tiempo']
+    }
+  },
+  {
+    id: 'running', nombre: 'Running / maratón', metrica: 'distancia_tiempo',
+    grupos: {
+      'Rodaje': ['Rodaje suave', 'Tirada larga', 'Ritmo de maratón'],
+      'Calidad': ['Series (intervalos)', 'Tempo / umbral', 'Fartlek', 'Cuestas'],
+      'Otros': ['Carrera de competición', 'Técnica de carrera|tiempo'],
+      'Fuerza para corredores': ['Sentadilla búlgara|peso_reps', 'Elevación de gemelos|peso_reps',
+        'Peso muerto a una pierna|peso_reps']
+    }
+  }
+];
+
+
+// ===== Setup.gs =====
+/**
+ * Ejecutar UNA vez desde el editor de Apps Script (menú Ejecutar > setup).
+ * - Crea las pestañas que falten con sus encabezados.
+ * - Guarda el id del Sheet y un secreto para firmar sesiones.
+ * - Carga el catálogo inicial (Seed.gs).
+ * Es seguro volver a ejecutarlo: no borra datos.
+ */
+function setup() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('Este script debe estar ligado al Sheet (Extensiones > Apps Script desde el Sheet).');
+  var props = PropertiesService.getScriptProperties();
+  props.setProperty('SPREADSHEET_ID', ss.getId());
+  if (!props.getProperty('TOKEN_SECRET')) {
+    props.setProperty('TOKEN_SECRET', Utilities.getUuid() + Utilities.getUuid());
+  }
+
+  Object.keys(SHEETS).forEach(function (key) {
+    var def = SHEETS[key];
+    var sh = ss.getSheetByName(def.name);
+    if (!sh) sh = ss.insertSheet(def.name);
+    var existing = sh.getLastColumn() > 0 ? headers_(sh) : [];
+    var missing = def.headers.filter(function (h) { return existing.indexOf(h) < 0; });
+    if (existing.filter(String).length === 0) {
+      sh.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
+    } else if (missing.length) {
+      sh.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
+    }
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold');
+  });
+
+  // La hoja por defecto "Hoja 1"/"Sheet1" sobra si está vacía.
+  ['Hoja 1', 'Sheet1', 'Hoja1'].forEach(function (n) {
+    var sh = ss.getSheetByName(n);
+    if (sh && sh.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(sh);
+  });
+
+  var r = syncCatalog();
+  Logger.log('Setup OK. Modalidades nuevas: %s, ejercicios nuevos: %s', r.modalities, r.exercises);
+  return r;
+}
+
+/**
+ * Agrega al Sheet las modalidades y ejercicios de SEED_CATALOG que falten.
+ * Compara por nombre normalizado dentro de cada modalidad. Nunca borra.
+ */
+function syncCatalog() {
+  return withLock_(function () {
+    var mods = readRows_('modalities');
+    var exs = readRows_('exercises');
+    var modIds = {};
+    mods.forEach(function (m) { modIds[String(m.id)] = true; });
+    var exKeys = {};
+    exs.forEach(function (e) { exKeys[e.modalidad_id + '|' + norm_(e.nombre)] = true; });
+
+    var newMods = [], newExs = [], now = new Date();
+    SEED_CATALOG.forEach(function (m, i) {
+      if (!modIds[m.id]) {
+        newMods.push({ id: m.id, nombre: m.nombre, metrica_default: m.metrica, orden: (i + 1) * 10, activo: true });
+      }
+      Object.keys(m.grupos).forEach(function (grupo) {
+        m.grupos[grupo].forEach(function (spec) {
+          var parts = spec.split('|');
+          var nombre = parts[0].trim();
+          var metrica = (parts[1] || m.metrica).trim();
+          if (METRICS.indexOf(metrica) < 0) throw new Error('Métrica inválida en Seed: ' + spec);
+          var key = m.id + '|' + norm_(nombre);
+          if (exKeys[key]) return;
+          exKeys[key] = true;
+          newExs.push({
+            id: m.id + '-' + slug_(nombre), modalidad_id: m.id, grupo: grupo, nombre: nombre,
+            metrica: metrica, objetivo: (parts[2] || '').trim(), activo: true, creado_por: 'seed', creado: now
+          });
+        });
+      });
+    });
+    appendRows_('modalities', newMods);
+    appendRows_('exercises', newExs);
+    return { modalities: newMods.length, exercises: newExs.length };
+  });
+}
+
+
+// ===== Auth.gs =====
+/**
+ * Usuarios con PIN.
+ *
+ * Modelo de seguridad (v1, pensado para pocas personas de confianza):
+ *  - La web app se ejecuta con la cuenta del dueño; los usuarios NO tienen
+ *    acceso al Sheet.
+ *  - Cada usuario tiene un PIN de 4–8 dígitos, guardado como SHA-256 con salt.
+ *  - Tras 5 PIN incorrectos, ese usuario queda bloqueado 15 minutos.
+ *  - Al entrar se emite un token firmado con HMAC (secreto en Script
+ *    Properties) que caduca a los TOKEN_DAYS días. Cada llamada lo verifica.
+ *  - Opcional: si existe la Script Property SIGNUP_CODE, crear usuario la exige.
+ * Para muchas cuentas habrá que pasar a login real (OAuth); ver README.
+ */
+
+function hashPin_(pin, salt) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + ':' + pin, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(bytes);
+}
+
+/** Secreto para firmar sesiones. Se crea solo la primera vez. */
+function secret_() {
+  var props = PropertiesService.getScriptProperties();
+  var s = props.getProperty('TOKEN_SECRET');
+  if (s) return s;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    s = props.getProperty('TOKEN_SECRET');
+    if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('TOKEN_SECRET', s); }
+    return s;
+  } finally { lock.releaseLock(); }
+}
+
+function sign_(payload) {
+  var sig = Utilities.computeHmacSha256Signature(payload, secret_());
+  return Utilities.base64EncodeWebSafe(sig);
+}
+
+function makeToken_(userId) {
+  var exp = Date.now() + Number(prop_('TOKEN_DAYS')) * 86400000;
+  var payload = Utilities.base64EncodeWebSafe(userId + '|' + exp);
+  return payload + '.' + sign_(payload);
+}
+
+/** Verifica el token y devuelve el usuario. Lanza error si no es válido. */
+function requireUser_(token) {
+  if (!token || typeof token !== 'string' || token.indexOf('.') < 0) throw new Error('AUTH: sesión no válida');
+  var parts = token.split('.');
+  if (sign_(parts[0]) !== parts[1]) throw new Error('AUTH: sesión no válida');
+  var decoded = Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[0])).getDataAsString().split('|');
+  if (Number(decoded[1]) < Date.now()) throw new Error('AUTH: la sesión caducó, vuelve a entrar');
+  var user = findUser_(decoded[0]);
+  if (!user) throw new Error('AUTH: usuario no encontrado');
+  return user;
+}
+
+function findUser_(id) {
+  var rows = readRows_('users');
+  for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i];
+  return null;
+}
+
+function publicUser_(u) {
+  return { id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg' };
+}
+
+/** Lista para la pantalla de entrada (solo id y nombre). */
+function apiPublicUsers() {
+  var users = readRows_('users').map(function (u) { return { id: String(u.id), nombre: String(u.nombre) }; });
+  return { users: users, needsCode: !!PropertiesService.getScriptProperties().getProperty('SIGNUP_CODE') };
+}
+
+function apiCreateUser(nombre, pin, code) {
+  nombre = String(nombre || '').trim();
+  pin = String(pin || '');
+  if (nombre.length < 2 || nombre.length > 30) throw new Error('El nombre debe tener entre 2 y 30 caracteres.');
+  if (!/^\d{4,8}$/.test(pin)) throw new Error('El PIN debe tener entre 4 y 8 dígitos.');
+  var required = PropertiesService.getScriptProperties().getProperty('SIGNUP_CODE');
+  if (required && String(code || '') !== required) throw new Error('Código de invitación incorrecto.');
+
+  var user = withLock_(function () {
+    var existing = readRows_('users');
+    if (existing.some(function (u) { return norm_(u.nombre) === norm_(nombre); })) {
+      throw new Error('Ya existe un usuario con ese nombre.');
+    }
+    var salt = Utilities.getUuid();
+    var u = { id: uuid_(), nombre: nombre, pin_hash: hashPin_(pin, salt), salt: salt, unidad: 'kg', creado: new Date() };
+    appendRows_('users', [u]);
+    return u;
+  });
+  return { token: makeToken_(user.id), user: publicUser_(user) };
+}
+
+function apiLogin(userId, pin) {
+  var cache = CacheService.getScriptCache();
+  var failKey = 'pinfail:' + userId;
+  var fails = Number(cache.get(failKey) || 0);
+  if (fails >= 5) throw new Error('Demasiados intentos. Espera 15 minutos.');
+  var user = findUser_(userId);
+  if (!user) throw new Error('Usuario no encontrado.');
+  if (hashPin_(String(pin || ''), user.salt) !== user.pin_hash) {
+    cache.put(failKey, String(fails + 1), 900);
+    throw new Error('PIN incorrecto.');
+  }
+  cache.remove(failKey);
+  return { token: makeToken_(user.id), user: publicUser_(user) };
+}
+
+function apiSetUnit(token, unit) {
+  var user = requireUser_(token);
+  if (unit !== 'kg' && unit !== 'lb') throw new Error('Unidad inválida.');
+  withLock_(function () { updateById_('users', user.id, { unidad: unit }); });
+  return { unidad: unit };
+}
+
+function apiChangePin(token, oldPin, newPin) {
+  var user = requireUser_(token);
+  if (hashPin_(String(oldPin || ''), user.salt) !== user.pin_hash) throw new Error('PIN actual incorrecto.');
+  if (!/^\d{4,8}$/.test(String(newPin || ''))) throw new Error('El PIN debe tener entre 4 y 8 dígitos.');
+  var salt = Utilities.getUuid();
+  withLock_(function () { updateById_('users', user.id, { pin_hash: hashPin_(String(newPin), salt), salt: salt }); });
+  return { ok: true };
+}
+
+
+// ===== Api.gs =====
+/**
+ * Funciones que llama el frontend con google.script.run.
+ * Todas reciben el token de sesión como primer argumento.
+ */
+
+function exerciseOut_(e) {
+  return {
+    id: String(e.id), modalidad_id: String(e.modalidad_id), grupo: String(e.grupo || 'Otros'),
+    nombre: String(e.nombre), metrica: METRICS.indexOf(e.metrica) >= 0 ? e.metrica : 'peso_reps',
+    objetivo: String(e.objetivo || '')
+  };
+}
+
+function setOut_(s) {
+  return {
+    id: String(s.id), session_id: String(s.session_id), exercise_id: String(s.exercise_id), n: num_(s.n),
+    peso_kg: num_(s.peso_kg), reps: num_(s.reps), rir: num_(s.rir),
+    distancia_km: num_(s.distancia_km), tiempo_s: num_(s.tiempo_s), ts: iso_(s.ts)
+  };
+}
+
+function sessionOut_(s) {
+  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin) };
+}
+
+/** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
+function apiBootstrap(token) {
+  var user = requireUser_(token);
+  var modalities = readRows_('modalities')
+    .filter(function (m) { return bool_(m.activo); })
+    .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+    .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; });
+  var exercises = readRows_('exercises')
+    .filter(function (e) { return bool_(e.activo); })
+    .map(exerciseOut_);
+
+  var open = null;
+  readRows_('sessions').forEach(function (s) {
+    if (String(s.user_id) !== String(user.id) || s.fin) return;
+    if (!open || new Date(s.inicio) > new Date(open.inicio)) open = s;
+  });
+  // Una sesión abierta hace más de 18 h se considera abandonada.
+  if (open && Date.now() - new Date(open.inicio).getTime() > 18 * 3600000) open = null;
+
+  var sets = [];
+  if (open) {
+    sets = readRows_('sets')
+      .filter(function (s) { return String(s.session_id) === String(open.id); })
+      .map(setOut_);
+  }
+  return {
+    user: publicUser_(user), modalities: modalities, exercises: exercises,
+    session: open ? sessionOut_(open) : null, sets: sets,
+    aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
+  };
+}
+
+function apiStartSession(token, modalidadId) {
+  var user = requireUser_(token);
+  var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(modalidadId); })[0];
+  if (!mod) throw new Error('Modalidad no encontrada.');
+  return withLock_(function () {
+    // Cierra cualquier sesión que el usuario hubiese dejado abierta.
+    readRows_('sessions').forEach(function (s) {
+      if (String(s.user_id) === String(user.id) && !s.fin) updateById_('sessions', s.id, { fin: new Date() });
+    });
+    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '' };
+    appendRows_('sessions', [s]);
+    return sessionOut_(s);
+  });
+}
+
+function apiFinishSession(token, sessionId) {
+  var user = requireUser_(token);
+  var s = ownSession_(user, sessionId);
+  withLock_(function () { updateById_('sessions', s.id, { fin: new Date() }); });
+  return { ok: true };
+}
+
+function ownSession_(user, sessionId) {
+  var s = readRows_('sessions').filter(function (x) { return String(x.id) === String(sessionId); })[0];
+  if (!s || String(s.user_id) !== String(user.id)) throw new Error('Sesión no encontrada.');
+  return s;
+}
+
+/**
+ * Series de la última sesión (anterior a la actual) en la que el usuario hizo
+ * este ejercicio. El frontend precarga la serie n con la serie n de esa vez.
+ */
+function apiLastSets(token, exerciseId, currentSessionId) {
+  var user = requireUser_(token);
+  return lastSets_(user.id, exerciseId, currentSessionId);
+}
+
+function lastSets_(userId, exerciseId, currentSessionId) {
+  var cache = CacheService.getScriptCache();
+  var key = 'last:' + userId + ':' + exerciseId + ':' + (currentSessionId || '');
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+
+  var mine = readRows_('sets').filter(function (s) {
+    return String(s.user_id) === String(userId) && String(s.exercise_id) === String(exerciseId) &&
+      String(s.session_id) !== String(currentSessionId || '');
+  });
+  var result = { fecha: null, sets: [] };
+  if (mine.length) {
+    var latest = mine.reduce(function (a, b) { return new Date(b.ts) > new Date(a.ts) ? b : a; });
+    var sets = mine.filter(function (s) { return String(s.session_id) === String(latest.session_id); })
+      .map(setOut_).sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+    result = { fecha: iso_(latest.ts), sets: sets };
+  }
+  cache.put(key, JSON.stringify(result), 21600);
+  return result;
+}
+
+function clearLastCache_(userId, exerciseId, sessionId) {
+  CacheService.getScriptCache().removeAll([
+    'last:' + userId + ':' + exerciseId + ':' + sessionId,
+    'last:' + userId + ':' + exerciseId + ':'
+  ]);
+}
+
+function clean_(v, min, max, decimals) {
+  var n = num_(v);
+  if (n === null) return '';
+  if (n < min || n > max) throw new Error('Valor fuera de rango: ' + v);
+  var f = Math.pow(10, decimals);
+  return Math.round(n * f) / f;
+}
+
+/**
+ * Guarda una o varias series (por ejemplo "repetir ×3").
+ * Ignora ids ya guardados, así un reintento no duplica.
+ */
+function apiSaveSets(token, sessionId, sets) {
+  var user = requireUser_(token);
+  ownSession_(user, sessionId);
+  if (!sets || !sets.length) return { saved: [] };
+  if (sets.length > 20) throw new Error('Demasiadas series en un envío.');
+  var exIds = {};
+  readRows_('exercises').forEach(function (e) { exIds[String(e.id)] = true; });
+
+  var rows = sets.map(function (s) {
+    if (!s.id || !/^[A-Za-z0-9-]{8,64}$/.test(String(s.id))) throw new Error('Id de serie inválido.');
+    if (!exIds[String(s.exercise_id)]) throw new Error('Ejercicio no encontrado.');
+    return {
+      id: String(s.id), session_id: String(sessionId), user_id: user.id, exercise_id: String(s.exercise_id),
+      n: clean_(s.n, 1, 100, 0), peso_kg: clean_(s.peso_kg, 0, 1000, 2), reps: clean_(s.reps, 0, 1000, 0),
+      rir: clean_(s.rir, 0, 10, 0), distancia_km: clean_(s.distancia_km, 0, 500, 3),
+      tiempo_s: clean_(s.tiempo_s, 0, 86400, 0), ts: s.ts ? new Date(s.ts) : new Date()
+    };
+  });
+
+  var saved = withLock_(function () {
+    var seen = recentIds_('sets', 2000);
+    var fresh = rows.filter(function (r) { return !seen[r.id]; });
+    appendRows_('sets', fresh);
+    return rows.map(function (r) { return r.id; });
+  });
+  var touched = {};
+  rows.forEach(function (r) { touched[r.exercise_id] = true; });
+  Object.keys(touched).forEach(function (ex) { clearLastCache_(user.id, ex, sessionId); });
+  return { saved: saved };
+}
+
+function apiDeleteSet(token, setId) {
+  var user = requireUser_(token);
+  var s = readRows_('sets').filter(function (x) { return String(x.id) === String(setId); })[0];
+  if (!s) return { ok: true }; // ya no existe (quizá nunca llegó a guardarse)
+  if (String(s.user_id) !== String(user.id)) throw new Error('No puedes borrar series de otro usuario.');
+  withLock_(function () { deleteById_('sets', setId); });
+  clearLastCache_(user.id, s.exercise_id, s.session_id);
+  return { ok: true };
+}
+
+/** Agrega un ejercicio al catálogo compartido. Detecta duplicados por nombre. */
+function apiAddExercise(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var nombre = String(data.nombre || '').trim();
+  var grupo = String(data.grupo || 'Otros').trim().slice(0, 40) || 'Otros';
+  var metrica = String(data.metrica || '');
+  if (nombre.length < 2 || nombre.length > 60) throw new Error('El nombre debe tener entre 2 y 60 caracteres.');
+  if (METRICS.indexOf(metrica) < 0) throw new Error('Tipo de medida inválido.');
+  var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(data.modalidad_id); })[0];
+  if (!mod) throw new Error('Modalidad no encontrada.');
+
+  return withLock_(function () {
+    var dup = readRows_('exercises').filter(function (e) {
+      return String(e.modalidad_id) === String(mod.id) && norm_(e.nombre) === norm_(nombre);
+    })[0];
+    if (dup) {
+      if (!bool_(dup.activo)) updateById_('exercises', dup.id, { activo: true });
+      return { exercise: exerciseOut_(dup), existed: true };
+    }
+    var e = {
+      id: mod.id + '-' + slug_(nombre) + '-' + uuid_().slice(0, 4), modalidad_id: mod.id, grupo: grupo,
+      nombre: nombre, metrica: metrica, objetivo: String(data.objetivo || '').trim().slice(0, 30),
+      activo: true, creado_por: user.id, creado: new Date()
+    };
+    appendRows_('exercises', [e]);
+    return { exercise: exerciseOut_(e), existed: false };
+  });
+}
+
+
+// ===== Claude.gs =====
+/**
+ * Recomendaciones de Claude (API de Anthropic) desde el servidor.
+ *
+ * Diseño para gastar poco:
+ *  - La API key vive en Script Properties (ANTHROPIC_API_KEY); nunca llega al navegador.
+ *  - Solo se envía un resumen compacto: últimas sesiones de ESE ejercicio, en texto corto.
+ *  - Respuesta en JSON con esquema fijo (structured outputs): nada de texto libre que parsear.
+ *  - El system prompt es fijo y va marcado con cache_control (prompt caching).
+ *    Ojo: la API solo cachea prefijos de cierto tamaño mínimo; si el prompt es más
+ *    corto, simplemente no se cachea (sin error).
+ *  - Respuestas cacheadas en CacheService hasta que guardes una serie nueva.
+ *  - Límite de llamadas por usuario y día (AI_DAILY_LIMIT, por defecto 30).
+ *  - Esfuerzo bajo por defecto (CLAUDE_EFFORT=low). Modelo configurable (CLAUDE_MODEL).
+ *  - Cada llamada queda registrada en la pestaña AiLog (tokens usados).
+ */
+
+var API_URL = 'https://api.anthropic.com/v1/messages';
+var API_VERSION = '2026-10-21';
+
+var SUGGEST_SYSTEM = [
+  'Eres el entrenador personal dentro de la app de entrenamiento "PulseFlow".',
+  'Recibes el historial reciente de UN ejercicio de un usuario y propones la próxima serie.',
+  '',
+  'Formato del historial:',
+  '- peso_reps: "50x8@2" = 50 kg, 8 repeticiones, RIR 2 (repeticiones en reserva). Sin "@" = RIR no registrado.',
+  '- reps: "12" = 12 repeticiones sin carga externa.',
+  '- tiempo: "45s" o "3:30" = duración.',
+  '- distancia_tiempo: "5.2km 27:30" = distancia y duración.',
+  'Los pesos siempre van en kg; la app convierte a lb si hace falta.',
+  '',
+  'Criterios:',
+  '- Sobrecarga progresiva prudente. Si la última vez completó el rango del objetivo con RIR >= 2, sube carga',
+  '  (en general 2,5 kg en tren superior y 2,5–5 kg en tren inferior; en máquinas, el siguiente escalón).',
+  '- Si el RIR fue 0–1 o no completó las repeticiones, mantén la carga y busca completar reps.',
+  '- Si hay series hechas HOY, ajusta la siguiente serie según cómo fueron (fatiga, RIR).',
+  '- Running: progresa volumen o ritmo de forma conservadora (no más de ~10% de volumen semanal).',
+  '- Nunca recomiendes saltos grandes. Si los datos son pocos o raros, sé conservador y dilo.',
+  '- No des consejos médicos. Si el historial sugiere dolor o lesión, recomienda parar y consultar.',
+  '',
+  'Rellena solo los campos que aplican a la métrica del ejercicio; el resto, null.',
+  'La "nota" va en español, tuteando, máximo 2 frases. El "motivo" explica el porqué en 1 frase.'
+].join('\n');
+
+var SUGGEST_SCHEMA = {
+  type: 'object',
+  properties: {
+    peso_kg: { type: ['number', 'null'] },
+    reps: { type: ['integer', 'null'] },
+    rir: { type: ['integer', 'null'] },
+    distancia_km: { type: ['number', 'null'] },
+    tiempo_s: { type: ['integer', 'null'] },
+    series_restantes: { type: ['integer', 'null'] },
+    nota: { type: 'string' },
+    motivo: { type: 'string' }
+  },
+  required: ['peso_kg', 'reps', 'rir', 'distancia_km', 'tiempo_s', 'series_restantes', 'nota', 'motivo'],
+  additionalProperties: false
+};
+
+var REVIEW_SYSTEM = [
+  'Eres el entrenador personal dentro de la app de entrenamiento "PulseFlow".',
+  'Recibes un resumen de las sesiones de los últimos 14 días de un usuario, separadas por semana.',
+  'Formato de cada serie: "50x8@2" = 50 kg × 8 reps, RIR 2; "5.2km 27:30" = distancia y tiempo; "45s" = duración.',
+  'Analiza: constancia (días entrenados), progresión de cargas o volumen, ejercicios estancados,',
+  'equilibrio entre grupos musculares y señales de fatiga.',
+  'Responde en español, tuteando, concreto y sin relleno. No inventes datos que no estén en el resumen.',
+  'No des consejos médicos.'
+].join('\n');
+
+var REVIEW_SCHEMA = {
+  type: 'object',
+  properties: {
+    resumen: { type: 'string' },
+    bien: { type: 'array', items: { type: 'string' } },
+    mejorar: { type: 'array', items: { type: 'string' } },
+    proxima_semana: { type: 'string' }
+  },
+  required: ['resumen', 'bien', 'mejorar', 'proxima_semana'],
+  additionalProperties: false
+};
+
+function fmtDur_(s) {
+  s = Math.round(s || 0);
+  var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  var mm = (h ? String(m).padStart(2, '0') : String(m)) + ':' + String(sec).padStart(2, '0');
+  return h ? h + ':' + mm : mm;
+}
+
+/** Serie en texto compacto según la métrica. */
+function compactSet_(s, metrica) {
+  if (metrica === 'peso_reps') return (s.peso_kg || 0) + 'x' + (s.reps || 0) + (s.rir !== null && s.rir !== '' && s.rir !== undefined ? '@' + s.rir : '');
+  if (metrica === 'reps') return String(s.reps || 0);
+  if (metrica === 'tiempo') return (s.tiempo_s || 0) < 60 ? (s.tiempo_s || 0) + 's' : fmtDur_(s.tiempo_s);
+  return (s.distancia_km || 0) + 'km ' + fmtDur_(s.tiempo_s);
+}
+
+function dayKey_(d) {
+  return Utilities.formatDate(new Date(d), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+function checkDailyLimit_(userId) {
+  var cache = CacheService.getScriptCache();
+  var key = 'aicount:' + userId + ':' + dayKey_(new Date());
+  var n = Number(cache.get(key) || 0);
+  if (n >= Number(prop_('AI_DAILY_LIMIT'))) throw new Error('Llegaste al límite diario de consultas a Claude.');
+  cache.put(key, String(n + 1), 86400);
+}
+
+/** Llamada a la API. Devuelve el objeto JSON ya parseado. */
+function callClaude_(userId, tipo, system, userText, schema, maxTokens) {
+  var key = PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY');
+  if (!key) throw new Error('Claude no está configurado: falta ANTHROPIC_API_KEY en Script Properties.');
+  var model = prop_('CLAUDE_MODEL');
+  var body = {
+    model: model,
+    max_tokens: maxTokens,
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    output_config: { effort: prop_('CLAUDE_EFFORT'), format: { type: 'json_schema', schema: schema } },
+    messages: [{ role: 'user', content: userText }]
+  };
+  var headers = { 'x-api-key': key, 'anthropic-version': API_VERSION };
+
+  // Si la petición es rechazada por los filtros de seguridad del modelo, la API
+  // reintenta en otro modelo (fallback del lado del servidor).
+  var withFallback = prop_('CLAUDE_FALLBACK') !== 'off';
+  if (withFallback) {
+    body.fallbacks = 'default';
+    headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';
+  }
+
+  var res = fetchClaude_(body, headers);
+  if (res.getResponseCode() === 400 && withFallback && /fallback/i.test(res.getContentText())) {
+    delete body.fallbacks; delete headers['anthropic-beta'];
+    res = fetchClaude_(body, headers);
+  }
+  var code = res.getResponseCode();
+  var data = JSON.parse(res.getContentText() || '{}');
+  if (code === 429 || code === 529) throw new Error('Claude está saturado ahora mismo. Prueba en un minuto.');
+  if (code !== 200) {
+    var msg = data && data.error && data.error.message ? data.error.message : ('HTTP ' + code);
+    throw new Error('Error de la API de Claude: ' + msg);
+  }
+
+  var u = data.usage || {};
+  withLock_(function () {
+    appendRows_('aiLog', [{
+      ts: new Date(), user_id: userId, tipo: tipo, modelo: data.model || model,
+      tokens_in: u.input_tokens || 0, tokens_out: u.output_tokens || 0,
+      cache_read: u.cache_read_input_tokens || 0, stop_reason: data.stop_reason || ''
+    }]);
+  });
+
+  if (data.stop_reason === 'refusal') throw new Error('Claude no pudo responder a esta consulta.');
+  if (data.stop_reason === 'max_tokens') throw new Error('La respuesta de Claude quedó cortada. Reintenta.');
+  var text = (data.content || []).filter(function (b) { return b.type === 'text'; })
+    .map(function (b) { return b.text; }).join('');
+  try { return JSON.parse(text); } catch (e) { throw new Error('Respuesta de Claude no válida.'); }
+}
+
+function fetchClaude_(body, headers) {
+  return UrlFetchApp.fetch(API_URL, {
+    method: 'post', contentType: 'application/json', headers: headers,
+    payload: JSON.stringify(body), muteHttpExceptions: true
+  });
+}
+
+/**
+ * Sugerencia para la próxima serie de un ejercicio.
+ * force=true ignora la caché.
+ */
+function apiSuggest(token, exerciseId, sessionId, force) {
+  var user = requireUser_(token);
+  var ex = readRows_('exercises').filter(function (e) { return String(e.id) === String(exerciseId); })[0];
+  if (!ex) throw new Error('Ejercicio no encontrado.');
+  ex = exerciseOut_(ex);
+
+  var mine = readRows_('sets').filter(function (s) {
+    return String(s.user_id) === String(user.id) && String(s.exercise_id) === String(ex.id);
+  }).map(setOut_).sort(function (a, b) { return new Date(a.ts) - new Date(b.ts); });
+  if (!mine.length) {
+    return { cached: false, empty: true, nota: 'Todavía no hay series de este ejercicio. Haz una primera serie cómoda y luego te propongo cómo seguir.' };
+  }
+
+  var lastId = mine[mine.length - 1].id;
+  var cacheKey = 'ai:' + user.id + ':' + ex.id + ':' + lastId;
+  var cache = CacheService.getScriptCache();
+  if (!force) {
+    var hit = cache.get(cacheKey);
+    if (hit) { var o = JSON.parse(hit); o.cached = true; return o; }
+  }
+
+  // Agrupa por sesión: hoy + las 6 sesiones anteriores.
+  var bySession = {}, order = [];
+  mine.forEach(function (s) {
+    if (!bySession[s.session_id]) { bySession[s.session_id] = []; order.push(s.session_id); }
+    bySession[s.session_id].push(s);
+  });
+  var today = sessionId && bySession[sessionId] ? bySession[sessionId] : [];
+  var past = order.filter(function (id) { return id !== sessionId; }).slice(-6);
+  var lines = past.map(function (id) {
+    var ss = bySession[id].sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+    return dayKey_(ss[0].ts) + ': ' + ss.map(function (s) { return compactSet_(s, ex.metrica); }).join(', ');
+  });
+
+  var userText = [
+    'Ejercicio: ' + ex.nombre + ' (' + ex.grupo + ')',
+    'Métrica: ' + ex.metrica,
+    'Objetivo: ' + (ex.objetivo || 'no definido'),
+    'Historial (más antiguo primero):',
+    lines.length ? lines.join('\n') : '(sin sesiones anteriores)',
+    'Hoy (' + dayKey_(new Date()) + '): ' + (today.length ? today.map(function (s) { return compactSet_(s, ex.metrica); }).join(', ') : 'sin series todavía'),
+    'Propón la próxima serie.'
+  ].join('\n');
+
+  checkDailyLimit_(user.id);
+  var out = callClaude_(user.id, 'serie', SUGGEST_SYSTEM, userText, SUGGEST_SCHEMA, 4000);
+  cache.put(cacheKey, JSON.stringify(out), 21600);
+  out.cached = false;
+  return out;
+}
+
+/** Análisis de las últimas 2 semanas. Solo bajo demanda. */
+function apiWeeklyReview(token) {
+  var user = requireUser_(token);
+  var since = Date.now() - 14 * 86400000;
+  var exById = {};
+  readRows_('exercises').forEach(function (e) { exById[String(e.id)] = exerciseOut_(e); });
+  var modById = {};
+  readRows_('modalities').forEach(function (m) { modById[String(m.id)] = String(m.nombre); });
+  var sessions = readRows_('sessions').filter(function (s) {
+    return String(s.user_id) === String(user.id) && new Date(s.inicio).getTime() >= since;
+  }).sort(function (a, b) { return new Date(a.inicio) - new Date(b.inicio); });
+  if (!sessions.length) return { empty: true, resumen: 'No hay sesiones en los últimos 14 días.' };
+
+  var sessIds = {};
+  sessions.forEach(function (s) { sessIds[String(s.id)] = true; });
+  var sets = readRows_('sets').filter(function (s) { return sessIds[String(s.session_id)]; }).map(setOut_);
+
+  var cacheKey = 'review:' + user.id + ':' + sets.length + ':' + (sets.length ? sets[sets.length - 1].id : '');
+  var cache = CacheService.getScriptCache();
+  var hit = cache.get(cacheKey);
+  if (hit) return JSON.parse(hit);
+
+  var weekCut = Date.now() - 7 * 86400000;
+  var blocks = { 'Semana anterior': [], 'Últimos 7 días': [] };
+  sessions.forEach(function (s) {
+    var mySets = sets.filter(function (x) { return x.session_id === String(s.id); });
+    var byEx = {};
+    mySets.forEach(function (x) { (byEx[x.exercise_id] = byEx[x.exercise_id] || []).push(x); });
+    var parts = Object.keys(byEx).map(function (exId) {
+      var ex = exById[exId] || { nombre: exId, metrica: 'peso_reps' };
+      var list = byEx[exId].sort(function (a, b) { return (a.n || 0) - (b.n || 0); });
+      return '  ' + ex.nombre + ': ' + list.map(function (x) { return compactSet_(x, ex.metrica); }).join(', ');
+    });
+    var label = new Date(s.inicio).getTime() >= weekCut ? 'Últimos 7 días' : 'Semana anterior';
+    blocks[label].push(dayKey_(s.inicio) + ' · ' + (modById[String(s.modalidad_id)] || s.modalidad_id) +
+      (parts.length ? '\n' + parts.join('\n') : ' (sin series)'));
+  });
+  var userText = Object.keys(blocks).map(function (k) {
+    return k + ':\n' + (blocks[k].length ? blocks[k].join('\n') : '(sin sesiones)');
+  }).join('\n\n');
+
+  checkDailyLimit_(user.id);
+  var out = callClaude_(user.id, 'semanal', REVIEW_SYSTEM, userText, REVIEW_SCHEMA, 6000);
+  cache.put(cacheKey, JSON.stringify(out), 21600);
+  return out;
+}
+
+
+// ===== Code.gs =====
+/** Punto de entrada de la web app. */
+function doGet() {
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('Vida Sana')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
+}
+
+/** Incluye otro archivo HTML dentro de la plantilla. */
+function include(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}

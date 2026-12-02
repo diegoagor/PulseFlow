@@ -86,6 +86,7 @@
     getScriptLock: function () {
       return {
         tryLock: function () { g.__lockHeld++; return true; },
+        waitLock: function () { g.__lockHeld++; },
         releaseLock: function () { g.__lockHeld--; }
       };
     }

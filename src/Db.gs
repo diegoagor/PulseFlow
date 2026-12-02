@@ -9,15 +9,27 @@
  *    veces, la segunda se ignora.
  */
 
+/**
+ * El Sheet donde se guardan los datos: el Sheet al que está ligado el script,
+ * o el de la Script Property SPREADSHEET_ID si la defines.
+ */
 function db_() {
   var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  var ss = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) throw new Error('El script no está ligado a un Sheet. Créalo desde el Sheet (Extensiones > Apps Script) o define SPREADSHEET_ID en Script Properties.');
+  return ss;
 }
 
+/** Devuelve la pestaña; si no existe, la crea con sus encabezados. */
 function sheet_(key) {
   var def = SHEETS[key];
-  var sh = db_().getSheetByName(def.name);
-  if (!sh) throw new Error('Falta la pestaña "' + def.name + '". Ejecuta setup() desde el editor.');
+  var ss = db_();
+  var sh = ss.getSheetByName(def.name);
+  if (!sh) {
+    sh = ss.insertSheet(def.name);
+    sh.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
+    sh.setFrozenRows(1);
+  }
   return sh;
 }
 

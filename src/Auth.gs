@@ -17,10 +17,18 @@ function hashPin_(pin, salt) {
   return Utilities.base64Encode(bytes);
 }
 
+/** Secreto para firmar sesiones. Se crea solo la primera vez. */
 function secret_() {
-  var s = PropertiesService.getScriptProperties().getProperty('TOKEN_SECRET');
-  if (!s) throw new Error('Falta TOKEN_SECRET. Ejecuta setup() desde el editor.');
-  return s;
+  var props = PropertiesService.getScriptProperties();
+  var s = props.getProperty('TOKEN_SECRET');
+  if (s) return s;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    s = props.getProperty('TOKEN_SECRET');
+    if (!s) { s = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('TOKEN_SECRET', s); }
+    return s;
+  } finally { lock.releaseLock(); }
 }
 
 function sign_(payload) {

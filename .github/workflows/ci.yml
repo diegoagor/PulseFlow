@@ -16,6 +16,8 @@ jobs:
           node-version: 22
       - name: Pruebas del backend
         run: node test/server.test.js
+      - name: dist/ está al día con src/
+        run: node scripts/build-single.js && git diff --exit-code dist/
 
   # Sube el código a Apps Script y actualiza el despliegue de la web app.
   # Solo corre en main y si configuraste los secrets (ver README, "Deploy automático").

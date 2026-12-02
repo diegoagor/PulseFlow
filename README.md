@@ -41,7 +41,19 @@ test/
   ui.test.js        Prueba de la interfaz en Chromium (Playwright)
 ```
 
-## Puesta en marcha (una vez)
+## Instalación rápida (sin clasp, copiando 2 archivos)
+
+1. En el editor de Apps Script ligado a tu Sheet, abre `Código.gs`, borra lo que tenga y pega el contenido de [`dist/Codigo.gs`](dist/Codigo.gs). Para copiarlo, ábrelo en GitHub y pulsa *Raw*, o el botón de copiar.
+2. Pulsa **+** → *HTML*, ponle de nombre `Index` (sin `.html`) y pega el contenido de [`dist/Index.html`](dist/Index.html).
+3. Guarda (Ctrl+S).
+4. *Implementar → Nueva implementación → ⚙️ Aplicación web*. Ejecutar como **Yo**; quién tiene acceso: **Cualquier usuario con cuenta de Google**. Acepta los permisos.
+5. Abre la URL `/exec` que te da. Las pestañas que falten se crean solas.
+
+Cada vez que cambie el código: pega de nuevo los dos archivos y en *Implementar → Gestionar implementaciones → ✏️ → Versión: nueva versión*. Así la URL sigue siendo la misma.
+
+`dist/` se genera con `node scripts/build-single.js` a partir de `src/`.
+
+## Puesta en marcha con clasp (alternativa)
 
 Necesitas Node 18 o superior en tu ordenador.
 
@@ -65,7 +77,7 @@ Necesitas Node 18 o superior en tu ordenador.
    clasp push
    ```
    Si pregunta si quieres sobrescribir el manifiesto, responde que sí.
-7. **Ejecuta `setup()`.** En el editor de Apps Script, elige `setup` en el desplegable y pulsa *Ejecutar*. Acepta los permisos que pide. Crea las pestañas y carga el catálogo.
+7. **(Opcional) Ejecuta `setup()`.** Crea las pestañas que falten y carga el catálogo de `Seed.gs`. La app también crea las pestañas sola la primera vez que se usa.
 8. **Despliega la web app:** *Implementar → Nueva implementación → Aplicación web*.
    - Ejecutar como: **Yo**
    - Quién tiene acceso: **Cualquier usuario con cuenta de Google**
