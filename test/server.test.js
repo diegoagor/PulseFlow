@@ -320,6 +320,31 @@ test('etiquetas: automáticas, manuales y migración de la columna', () => {
   assert.ok(Array.isArray(G.apiBootstrap(tokA).recent));
 });
 
+test('historial para Progreso: solo mis series y filtrado por días', () => {
+  const all = G.apiHistory(tokA, 0);
+  assert.ok(all.sets.length > 0 && all.sessions.length > 0);
+  assert.ok(all.sets.every((s) => !('id' in s)));
+  const ids = new Set(all.sessions.map((x) => x.id));
+  assert.ok(all.sets.every((s) => ids.has(s.session_id)), 'cada serie tiene su sesión');
+  const sh = G.__SS.getSheetByName('Series');
+  const tsCol = sh.data[0].indexOf('ts');
+  sh.data[1][tsCol] = new Date(Date.now() - 40 * 86400000);
+  assert.strictEqual(G.apiHistory(tokA, 30).sets.length, all.sets.length - 1, 'la serie vieja queda fuera de 30 días');
+  assert.ok(G.apiHistory(tokB, 0).sets.every((s) => s.session_id !== all.sets[0].session_id), 'otro usuario no ve mis series');
+});
+
+test('editar una serie: solo el dueño, valores validados', () => {
+  const mine = G.readRows_('sets').find((r) => r.user_id === userA.id);
+  G.apiUpdateSet(tokA, mine.id, { peso_kg: 61.25, reps: 7, rir: 1 });
+  const after = G.readRows_('sets').find((r) => r.id === mine.id);
+  assert.strictEqual(after.peso_kg, 61.25);
+  assert.strictEqual(after.reps, 7);
+  assert.strictEqual(after.session_id, mine.session_id, 'no cambia sesión ni ejercicio');
+  throwsMsg(() => G.apiUpdateSet(tokB, mine.id, { reps: 1 }), /otro usuario/);
+  throwsMsg(() => G.apiUpdateSet(tokA, mine.id, { reps: -3 }), /fuera de rango/);
+  throwsMsg(() => G.apiUpdateSet(tokA, 'no-existe', { reps: 3 }), /no existe/);
+});
+
 test('el lock siempre se libera', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });

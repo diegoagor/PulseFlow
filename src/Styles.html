@@ -68,6 +68,8 @@ h2{margin:0;font-size:16px;font-weight:600}
 .ex-tab .cnt{opacity:.7;margin-left:4px}
 .set-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 4px 4px 12px;background:var(--card2);border-radius:10px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:40px}
 .set-row .v{color:var(--text)}
+.set-row.editing{outline:2px solid var(--accent);outline-offset:-2px}
+.editing-box{padding:8px 12px;border-radius:10px;background:rgba(198,244,50,.09);border:1px solid rgba(198,244,50,.35);font-size:14px}
 .set-row .x{width:36px;height:36px;border:0;background:transparent;color:var(--dim);font-size:18px;border-radius:8px}
 .lastbox{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px dashed var(--line2);border-radius:12px}
 .ins{padding:10px 12px;border-radius:12px;background:var(--field);border-left:3px solid var(--dim);font-size:13px;line-height:1.45}
@@ -87,13 +89,19 @@ h2{margin:0;font-size:16px;font-weight:600}
 
 /* Hoja inferior (selector de ejercicios, teclado) */
 .backdrop{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:20;display:flex;align-items:flex-end;justify-content:center}
-.sheet{width:100%;max-width:480px;max-height:88vh;background:var(--card);border-radius:20px 20px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.sheet{width:100%;max-width:480px;max-height:88vh;max-height:88dvh;background:var(--card);border-radius:20px 20px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
 .sheet-body{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:4px}
 .sheet>*{flex-shrink:0}
 .sheet>.sheet-body{flex:1 1 auto}
 .search{display:flex;gap:6px;align-items:center}
 .search .input{flex:1;min-width:0}
-.filters{display:flex;flex-direction:column;gap:8px;max-height:34vh;overflow-y:auto}
+.filters{display:flex;flex-direction:column;gap:8px}
+.chips.quick{flex-wrap:nowrap;margin:0 -16px;padding:0 16px 2px}
+.chips.quick .chip{flex:none}
+.chip.more{border-color:var(--line2);color:var(--text);font-weight:600}
+.chip.more.open{background:var(--field)}
+.fpanel{display:flex;flex-direction:column;gap:8px;max-height:28vh;overflow-y:auto;padding:4px 0}
+#overlay .sheet[aria-label="Agregar ejercicio"]{height:88vh;height:88dvh}
 .frow{display:flex;gap:8px;align-items:flex-start}
 .flbl{flex:none;width:62px;padding-top:8px;font-size:11px;color:var(--dim);letter-spacing:.04em;text-transform:uppercase}
 .chips.wrap{flex-wrap:wrap;overflow:visible}
@@ -101,6 +109,21 @@ h2{margin:0;font-size:16px;font-weight:600}
 .chip .n{opacity:.55;font-size:11px;margin-left:2px}
 .pick-item .nm{display:flex;flex-direction:column;gap:2px;min-width:0}
 .pick-item .sub{font-size:12px;color:var(--muted)}
+.tile{background:var(--card);border-radius:14px;padding:12px 14px}
+.tile .v{font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700}
+.evo{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;font-size:15px}
+.evo .nm{display:flex;flex-direction:column;gap:2px;min-width:0}
+.evo .pct{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.evo .pct.up{color:var(--accent)} .evo .pct.down{color:var(--warn)}
+.sess-detail{display:flex;flex-direction:column;gap:8px;padding:0 0 8px 8px;border-left:2px solid var(--line2)}
+.chart{width:100%;height:auto;display:block;overflow:visible}
+.chart .grid{stroke:var(--line2);stroke-width:1}
+.chart .axis{fill:var(--dim);font-size:10px;font-variant-numeric:tabular-nums}
+.chart .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .pt{fill:var(--accent);stroke:var(--card);stroke-width:2}
+.chart .pt.on{stroke:var(--text)}
+.chart .hit{fill:transparent;cursor:pointer}
+.tipline{color:var(--muted)} .tipline b{color:var(--text);font-weight:600}
 .pick-item{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 10px;border:0;border-radius:10px;background:transparent;text-align:left;font-size:15px}
 .pick-item:hover,.pick-item:focus-visible{background:var(--card2)}
 .pick-item .meta{font-size:12px;color:var(--muted);white-space:nowrap}

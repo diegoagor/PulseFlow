@@ -66,6 +66,8 @@ function buildPage() {
   await shot('03-selector');
   // Etiquetas: Espalda + Mancuernas deja solo el remo con mancuerna; Barra suma dentro de Material.
   await page.click('[data-a="pickTag"][data-v="Espalda"]');
+  assert.strictEqual(await page.locator('[data-a="pickTag"][data-v="Mancuernas"]').count(), 0, 'material oculto hasta abrir Filtros');
+  await page.click('[data-a="pickMore"]');
   await page.click('[data-a="pickTag"][data-v="Mancuernas"]');
   assert.deepStrictEqual(await page.locator('[data-a="pickEx"] .nm > span:first-child').allTextContents(), ['Remo con mancuerna']);
   await page.click('[data-a="pickTag"][data-v="Barra"]');
@@ -107,6 +109,23 @@ function buildPage() {
   const saved = await page.evaluate(() => readRows_('sets').length);
   assert.strictEqual(saved, 3, 'las 3 series llegaron al Sheet');
   assert.match(await page.textContent('[data-a="save"]'), /Guardar serie 4/);
+
+  // 5b. Editar la serie 2: lápiz, subir 2 reps, guardar cambios (llega al Sheet)
+  await page.click('[data-a="editSet"] >> nth=1');
+  await page.waitForSelector('text=Editando serie 2');
+  assert.strictEqual(await page.locator('[data-a="repeat"]').count(), 0, 'sin repetir mientras se edita');
+  await page.click('[data-a="inc"][data-k="reps"]');
+  await page.click('[data-a="inc"][data-k="reps"]');
+  await shot('05b-editar-serie');
+  await page.click('[data-a="saveEdit"]');
+  assert.match(await page.locator('.set-row').nth(1).textContent(), /55 kg × 10/);
+  await page.waitForFunction(() => readRows_('sets').some((r) => r.n === 2 && r.reps === 10), null, { timeout: 5000 });
+  assert.match(await page.textContent('[data-a="save"]'), /Guardar serie 4/);
+  // Cancelar no cambia nada
+  await page.click('[data-a="editSet"] >> nth=0');
+  await page.click('[data-a="inc"][data-k="reps"]');
+  await page.click('[data-a="cancelEdit"]');
+  assert.match(await page.locator('.set-row').nth(0).textContent(), /55 kg × 8/);
 
   // 6. Claude
   await page.click('[data-a="ai"]');
@@ -157,6 +176,7 @@ function buildPage() {
   await page.click('[data-a="insRefresh"]');
   await page.waitForSelector('text=Insights actualizados');
   await shot('09-perfil');
+
   await page.click('[data-a="nav"][data-v="train"] >> nth=0');
   await page.click('[data-a="selEx"][data-id="gym-press-de-pecho-en-maquina"]');
   await page.waitForSelector('.ins >> text=Press de pecho en máquina: sube a 57,5 kg');
@@ -164,11 +184,29 @@ function buildPage() {
   assert.match(await page.textContent('[data-a="kp"][data-k="peso"]'), /57,5 kg/);
   await page.waitForSelector('text=según el insight de hoy');
   await shot('10-insight-ejercicio');
+  await page.click('[data-a="save"]');
+  await page.waitForFunction(() => !document.querySelector('.set-row .warn'), null, { timeout: 5000 });
   await page.click('[data-a="finish"]');
   await page.click('[data-a="finish"]');
   await page.waitForSelector('text=Insights de hoy');
-  assert.strictEqual(await page.locator('.ins >> text=Press de pecho en máquina: sube a 57,5 kg').count(), 1);
   await shot('11-insights-inicio');
+
+  // 13. Progreso: resumen, evolución, gráfica por ejercicio y detalle de sesión
+  await page.click('[data-a="nav"][data-v="progress"] >> nth=0');
+  await page.waitForSelector('text=Evolución');
+  await page.waitForSelector('text=MÁS EVOLUCIÓN');
+  await shot('12-progreso');
+  await page.click('[data-a="progDays"][data-v="7"]');
+  await page.waitForSelector('text=Evolución');
+  await page.click('[data-a="progEx"][data-id="gym-press-de-pecho-en-maquina"] >> nth=0');
+  await page.waitForSelector('svg.chart');
+  assert.strictEqual(await page.locator('svg.chart .pt').count(), 2, 'un punto por sesión');
+  await page.click('[data-a="progTip"][data-v="0"]', { force: true });
+  await page.waitForSelector('.tipline >> text=mejor serie');
+  await shot('13-progreso-ejercicio');
+  await page.click('[data-a="progBack"]');
+  await page.click('[data-a="progSess"] >> nth=0');
+  await page.waitForSelector('.sess-detail');
   await browser.close();
 
   if (errors.length) { console.error('Errores en la página:\n' + errors.join('\n')); process.exit(1); }

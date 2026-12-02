@@ -179,6 +179,22 @@ function apiDeleteSet(token, setId) {
   return { ok: true };
 }
 
+/** Corrige una serie ya guardada (peso, reps, RIR, distancia o tiempo). */
+function apiUpdateSet(token, setId, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var s = readRows_('sets').filter(function (x) { return String(x.id) === String(setId); })[0];
+  if (!s) throw new Error('La serie no existe (quizá se borró).');
+  if (String(s.user_id) !== String(user.id)) throw new Error('No puedes editar series de otro usuario.');
+  var patch = {
+    peso_kg: clean_(data.peso_kg, 0, 1000, 2), reps: clean_(data.reps, 0, 1000, 0), rir: clean_(data.rir, 0, 10, 0),
+    distancia_km: clean_(data.distancia_km, 0, 500, 3), tiempo_s: clean_(data.tiempo_s, 0, 86400, 0)
+  };
+  withLock_(function () { updateById_('sets', setId, patch); });
+  clearLastCache_(user.id, s.exercise_id, s.session_id);
+  return { ok: true };
+}
+
 /** Agrega un ejercicio al catálogo compartido. Detecta duplicados por nombre. */
 function apiAddExercise(token, data) {
   var user = requireUser_(token);
@@ -210,4 +226,32 @@ function apiAddExercise(token, data) {
     appendRows_('exercises', [e]);
     return { exercise: exerciseOut_(e), existed: false };
   });
+}
+
+/**
+ * Historial para la pantalla de Progreso: sesiones y series del usuario en los
+ * últimos `days` días (0 = todo, con un máximo de 365 días).
+ */
+function apiHistory(token, days) {
+  var user = requireUser_(token);
+  days = Math.max(0, Math.min(365, Number(days) || 0));
+  var from = Date.now() - (days || 365) * 86400000;
+  var sessions = {};
+  readRows_('sessions').forEach(function (s) {
+    if (String(s.user_id) === String(user.id)) sessions[String(s.id)] = sessionOut_(s);
+  });
+  var sets = [], used = {};
+  readRows_('sets').forEach(function (s) {
+    if (String(s.user_id) !== String(user.id)) return;
+    if ((new Date(s.ts).getTime() || 0) < from) return;
+    var o = setOut_(s);
+    delete o.id;
+    sets.push(o);
+    used[o.session_id] = true;
+  });
+  return {
+    days: days,
+    sessions: Object.keys(used).map(function (id) { return sessions[id]; }).filter(Boolean),
+    sets: sets
+  };
 }
