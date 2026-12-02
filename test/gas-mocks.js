@@ -125,6 +125,20 @@
   g.Session = { getScriptTimeZone: function () { return 'Europe/Madrid'; } };
   g.Logger = { log: function () {} };
 
+  // Activadores (ScriptApp): solo guarda los creados.
+  g.__triggers = [];
+  g.ScriptApp = {
+    getProjectTriggers: function () {
+      return g.__triggers.map(function (t) { return { getHandlerFunction: function () { return t.fn; } }; });
+    },
+    newTrigger: function (fn) {
+      var t = { fn: fn };
+      var b = { timeBased: function () { return b; }, everyDays: function (n) { t.days = n; return b; },
+        atHour: function (h) { t.hour = h; return b; }, create: function () { g.__triggers.push(t); return t; } };
+      return b;
+    }
+  };
+
   // API de Claude simulada: guarda la última petición y devuelve una respuesta fija.
   g.__claudeRequests = [];
   g.UrlFetchApp = {

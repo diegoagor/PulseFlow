@@ -76,6 +76,10 @@ h2{margin:0;font-size:16px;font-weight:600}
 .set-row .v{color:var(--text)}
 .set-row .x{width:36px;height:36px;border:0;background:transparent;color:var(--dim);font-size:18px;border-radius:8px}
 .lastbox{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px dashed var(--line2);border-radius:12px}
+.ins{padding:10px 12px;border-radius:12px;background:var(--field);border-left:3px solid var(--dim);font-size:13px;line-height:1.45}
+.ins .xs{color:var(--muted);letter-spacing:.06em}
+.ins-subir{border-left-color:var(--accent)} .ins-subir .xs{color:var(--accent)}
+.ins-bajar,.ins-alerta{border-left-color:var(--warn)} .ins-bajar .xs,.ins-alerta .xs{color:var(--warn)}
 .aibox{padding:10px 12px;border-radius:12px;background:rgba(198,244,50,.07);border:1px solid rgba(198,244,50,.35);font-size:13px;line-height:1.45}
 .numbox{background:var(--field);border-radius:14px;padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px}
 .numbox .lbl{font-size:11px;color:var(--muted);letter-spacing:.04em}
@@ -140,6 +144,7 @@ var S = {
   step: {},                  // salto elegido por campo
   repeatN: 1,
   ai: {}, aiLoading: false,
+  insights: [], insLoading: false, insAll: false,
   restStart: null,
   confirm: null,             // acción a confirmar con segundo toque
   review: null, reviewLoading: false,
@@ -314,7 +319,7 @@ function prefill(ex) {
 function prefillNote() {
   var f = S.form;
   if (!f) return '';
-  return { today: 'igual que la serie anterior', last: 'precargado de la última vez', ai: 'sugerencia de Claude', edited: 'editado', default: 'sin historial' }[f.from] || '';
+  return { today: 'igual que la serie anterior', last: 'precargado de la última vez', ai: 'sugerencia de Claude', insight: 'según el insight de hoy', edited: 'editado', default: 'sin historial' }[f.from] || '';
 }
 
 /* ============================================================
@@ -380,6 +385,7 @@ function boot() {
 function applyBootstrap(d) {
   S.user = d.user; store.set('pf_user', d.user);
   S.modalities = d.modalities; S.exercises = d.exercises; S.aiEnabled = d.aiEnabled;
+  S.insights = d.insights || [];
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -570,6 +576,34 @@ function applyAI() {
   render();
 }
 
+/* ---------- Insights diarios ---------- */
+var INS_LABEL = { subir: 'SUBIR', bajar: 'BAJAR', alerta: 'ATENCIÓN', mantener: 'MANTENER', info: 'INFO' };
+
+function insightFor(exId) {
+  return S.insights.filter(function (x) { return x.tipo === 'progresion' && x.ref === exId; })[0] || null;
+}
+
+function insightItem(x) {
+  return '<div class="ins ins-' + esc(x.nivel) + '"><div class="xs">' + esc(INS_LABEL[x.nivel] || '') + '</div>' +
+    '<div style="font-weight:600;margin:2px 0">' + esc(x.titulo) + '</div><div class="small muted">' + esc(x.detalle) + '</div></div>';
+}
+
+function applyInsight() {
+  var x = insightFor(S.cur), f = S.form;
+  if (!x || !f || x.valor === null || x.valor === undefined) return;
+  f.peso = kgToUnit(x.valor);
+  f.from = 'insight';
+  render();
+}
+
+function refreshInsights() {
+  if (S.insLoading) return;
+  S.insLoading = true; render();
+  flush().then(function () { return rpc('apiRefreshInsights', S.token); }).then(function (r) {
+    S.insights = r || []; S.insLoading = false; render(); toast('Insights actualizados');
+  }).catch(function (e) { S.insLoading = false; render(); toast(e.message, true); });
+}
+
 function setUnit(u) {
   if (!S.user || S.user.unidad === u) return;
   var kg = S.form ? unitToKg(Number(S.form.peso) || 0) : null;
@@ -713,6 +747,25 @@ function viewHome() {
       '<div class="small muted">' + S.sets.length + ' series · desde ' + new Date(S.session.inicio).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + '</div></div><span class="arrow">→</span></button>';
   }
   h += '<div class="small muted" style="margin-top:8px">' + (S.session ? 'O empieza otra' : '¿Qué entrenas hoy?') + '</div>';
+  h += homeModalities();
+  h += insightsCard();
+  h += '</div>';
+  return h + nav('train');
+}
+
+function insightsCard() {
+  // "mantener" no aporta en la portada: se ve en cada ejercicio.
+  var list = S.insights.filter(function (x) { return x.nivel !== 'mantener'; });
+  if (!list.length) return '';
+  var shown = S.insAll ? list : list.slice(0, 4);
+  var h = '<div class="card stack" style="margin-top:8px"><div class="between"><h2>Insights de hoy</h2><span class="xs muted">se calculan cada día</span></div>';
+  shown.forEach(function (x) { h += insightItem(x); });
+  if (list.length > shown.length) h += '<button class="btn-text" data-a="insAll">Ver ' + (list.length - shown.length) + ' más</button>';
+  return h + '</div>';
+}
+
+function homeModalities() {
+  var h = '';
   S.modalities.forEach(function (m) {
     var n = S.exercises.filter(function (e) { return e.modalidad_id === m.id; }).length;
     var confirming = S.confirm === 'mod:' + m.id;
@@ -720,8 +773,7 @@ function viewHome() {
       '<div class="small ' + (confirming ? 'warn' : 'muted') + '">' + (confirming ? 'Toca otra vez: se cierra la sesión en curso' : n + ' ejercicios') + '</div></div><span class="arrow">' + (S.busy ? '<span class="spinner"></span>' : '+') + '</span></button>';
   });
   if (!S.modalities.length) h += '<div class="empty">No hay modalidades. Ejecuta setup() en Apps Script.</div>';
-  h += '</div>';
-  return h + nav('train');
+  return h;
 }
 
 function viewSession() {
@@ -790,6 +842,14 @@ function exerciseCard(ex) {
   }
   h += '</div>';
 
+  var ins = insightFor(ex.id);
+  if (ins) {
+    var canApply = ins.valor !== null && ins.valor !== undefined && ex.metrica === 'peso_reps' && f.from !== 'insight';
+    h += '<div class="ins ins-' + esc(ins.nivel) + '"><div class="xs">INSIGHT · ' + esc(INS_LABEL[ins.nivel] || '') + '</div>' +
+      '<div style="font-weight:600;margin:2px 0">' + esc(ins.titulo) + '</div><div class="small muted">' + esc(ins.detalle) + '</div>' +
+      (canApply ? '<button class="btn" style="margin-top:8px;height:40px;min-height:40px;width:100%" data-a="insApply">Usar ' + esc(fmtNum(kgToUnit(ins.valor), 2)) + ' ' + unit() + ' en la serie ' + f.n + '</button>' : '') + '</div>';
+  }
+
   var r = S.ai[ex.id];
   if (r) {
     var vals = [];
@@ -849,10 +909,13 @@ function viewProfile() {
   h += '<div class="pad stack">';
   h += '<div class="card between"><span>Unidad de peso</span><div class="row"><button class="chip' + (unit() === 'kg' ? ' on' : '') + '" data-a="unit" data-v="kg">kg</button><button class="chip' + (unit() === 'lb' ? ' on' : '') + '" data-a="unit" data-v="lb">lb</button></div></div>';
 
+  h += '<div class="card stack"><div class="between"><h2>Insights</h2><span class="xs muted">' + S.insights.length + ' hoy</span></div>' +
+    '<div class="small muted">Se recalculan solos una vez al día. Si acabas de entrenar, puedes recalcularlos ya.</div>' +
+    '<button class="btn btn-ghost" data-a="insRefresh"' + (S.insLoading ? ' disabled' : '') + '>' + (S.insLoading ? '<span class="spinner"></span> Calculando…' : 'Recalcular ahora') + '</button></div>';
+
+  if (S.aiEnabled) {
   h += '<div class="card stack"><div class="between"><h2>Análisis de Claude</h2><span class="xs muted">últimos 14 días</span></div>';
-  if (!S.aiEnabled) {
-    h += '<div class="small muted">Claude no está configurado. Falta la API key (ver README).</div>';
-  } else {
+  {
     var r = S.review;
     if (r) {
       h += '<div style="line-height:1.5">' + esc(r.resumen) + '</div>';
@@ -864,6 +927,7 @@ function viewProfile() {
       (S.reviewLoading ? '<span class="spinner"></span> Analizando…' : r ? 'Volver a analizar' : 'Analizar mis entrenos') + '</button>';
   }
   h += '</div>';
+  }
   var q = getQueue().length;
   if (q) h += '<div class="card between"><span class="warn">' + q + ' series sin enviar</span><button class="btn" data-a="flush">Enviar ahora</button></div>';
   h += '<button class="btn btn-ghost btn-block" data-a="logout">Cambiar de usuario</button>';
@@ -1074,6 +1138,9 @@ var actions = {
   ai: function () { askAI(false); },
   aiForce: function () { askAI(true); },
   aiApply: function () { applyAI(); },
+  insApply: function () { applyInsight(); },
+  insRefresh: function () { refreshInsights(); },
+  insAll: function () { S.insAll = true; render(); },
   finish: function () {
     if (S.confirm !== 'finish') { S.confirm = 'finish'; return render(); }
     finishSession();

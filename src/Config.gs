@@ -29,6 +29,18 @@ var SHEETS = {
   aiLog: {
     name: 'AiLog',
     headers: ['ts', 'user_id', 'tipo', 'modelo', 'tokens_in', 'tokens_out', 'cache_read', 'stop_reason']
+  },
+  // Recomendaciones diarias (las genera Insights.gs; no hace falta editarlas).
+  insights: {
+    name: 'Insights',
+    headers: ['fecha', 'user_id', 'tipo', 'ref', 'nivel', 'titulo', 'detalle', 'valor', 'orden']
+  },
+  // Mediciones InBody: las cargas tú a mano. "usuario" = nombre del usuario en la app.
+  // Los *_pct son el % de masa magra segmental respecto al ideal (100 = normal).
+  inbody: {
+    name: 'InBody',
+    headers: ['fecha', 'usuario', 'peso_kg', 'musculo_kg', 'grasa_kg', 'grasa_pct', 'visceral',
+      'brazo_der_pct', 'brazo_izq_pct', 'tronco_pct', 'pierna_der_pct', 'pierna_izq_pct']
   }
 };
 

@@ -48,9 +48,12 @@ function apiBootstrap(token) {
       .filter(function (s) { return String(s.session_id) === String(open.id); })
       .map(setOut_);
   }
+  ensureDailyTrigger_();
+  var insights = [];
+  try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
-    session: open ? sessionOut_(open) : null, sets: sets,
+    session: open ? sessionOut_(open) : null, sets: sets, insights: insights,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
 }

@@ -1,6 +1,6 @@
 # PulseFlow
 
-App web de entrenamiento para el móvil, hecha con **Google Apps Script** y un **Google Sheet** como base de datos. Registra cada serie, precarga lo que hiciste la última vez y pide recomendaciones a **Claude** sin salir de la app.
+App web de entrenamiento para el móvil, hecha con **Google Apps Script** y un **Google Sheet** como base de datos. Registra cada serie, precarga lo que hiciste la última vez y te da **insights diarios gratis** (subir o no el peso, grupos musculares con falta o exceso de volumen, alertas de InBody). Claude es opcional y de pago.
 
 Versión 1: pantalla de **Entreno** para pocos usuarios de confianza. Dieta y Progreso (InBody) quedan para la fase 2.
 
@@ -14,7 +14,8 @@ Versión 1: pantalla de **Entreno** para pocos usuarios de confianza. Dieta y Pr
 | Edición rápida | Botones −/+ con salto configurable (+1, +2,5, +5, +10 kg; en lb, +2,5 a +25) y teclado numérico propio al tocar el número. |
 | Repetir serie | "Repetir última" con multiplicador ×1 a ×4: guarda copias sin reescribir nada. |
 | Tipos de medida | Peso + reps + RIR, solo reps, tiempo, o distancia + tiempo (con ritmo /km). |
-| Claude | Sugerencia de la próxima serie por ejercicio y análisis de los últimos 14 días, siempre bajo demanda. |
+| Insights diarios | Reglas fijas, sin IA y sin coste. Se calculan una vez al día y se guardan en la pestaña `Insights`. Ver [Insights diarios](#insights-diarios). |
+| Claude (opcional) | Si configuras una API key (de pago): sugerencia de la próxima serie y análisis de 14 días. Sin key, no aparece. |
 | Varios usuarios | Selector de usuario + PIN. Cada uno ve solo sus series. |
 | Concurrencia | Cada escritura usa `LockService`, las series se guardan como filas nuevas y cada una lleva un id del cliente para que un reintento no la duplique. |
 | Sin conexión | Si se corta la red, las series quedan en el móvil (⏳) y se envían solas al volver. |
@@ -31,7 +32,8 @@ src/
   Seed.gs           Catálogo inicial de ejercicios  ← edítalo
   Auth.gs           Usuarios, PIN y tokens
   Api.gs            Funciones que llama la app
-  Claude.gs         Integración con la API de Anthropic
+  Claude.gs         Integración con la API de Anthropic (opcional)
+  Insights.gs       Insights diarios por reglas  ← umbrales en INSIGHT_RULES
   Index.html        Plantilla
   Styles.html       Estilos
   App.html          Lógica del frontend
@@ -50,6 +52,14 @@ test/
 5. Abre la URL `/exec` que te da. Las pestañas que falten se crean solas.
 
 Cada vez que cambie el código: pega de nuevo los dos archivos y en *Implementar → Gestionar implementaciones → ✏️ → Versión: nueva versión*. Así la URL sigue siendo la misma.
+
+Si el código nuevo usa un permiso nuevo (por ejemplo, los activadores de los insights diarios), Google lo pide una sola vez. Para concederlo:
+
+1. En el editor, elige la función `dailyInsights` en el desplegable.
+2. Pulsa ▶ *Ejecutar*.
+3. Acepta los permisos.
+
+Si no lo haces, la web app puede dar un error de autorización.
 
 `dist/` se genera con `node scripts/build-single.js` a partir de `src/`.
 
@@ -85,7 +95,40 @@ Necesitas Node 18 o superior en tu ordenador.
    Copia la URL `/exec`: esa es la app. En el móvil, ábrela y usa *Añadir a pantalla de inicio*.
 9. **Crea los usuarios.** Abre la URL, crea tu usuario con un PIN y pásale la URL a tu amigo para que cree el suyo.
 
-### Activar Claude
+## Insights diarios
+
+Gratis: los calcula el propio Apps Script con reglas, sin llamar a ninguna IA.
+
+**Cuándo se calculan**
+- Cada día a las 05:00, con un activador que la app crea sola la primera vez que se abre (*Activadores* en el editor de Apps Script).
+- Si ese día aún no hay insights para ti, se calculan al abrir la app.
+- En *Perfil → Recalcular ahora* puedes recalcularlos después de entrenar.
+
+En la pestaña `Insights` queda solo la tanda más reciente de cada usuario.
+
+**Qué dicen**
+
+| Tipo | Regla |
+| --- | --- |
+| Subir peso | Doble progresión: en la última sesión llegaste al máximo de reps del objetivo (p. ej. 8 en `3 × 6–8`) en todas las series con el peso más alto y con RIR ≥ 1. Sube +2,5 kg (+5 kg en pierna, +1 kg si el peso es menor de 20 kg). Sin objetivo se usa 8–12. |
+| Mantener | Estás dentro del rango, o llegaste al máximo pero al fallo (RIR 0). Solo se ve dentro del ejercicio. |
+| Bajar | Dos sesiones seguidas con el mismo peso sin llegar al mínimo de reps: baja ~10 %. |
+| Estancado | 3 sesiones con el mismo peso sin mejorar el total de reps. |
+| Volumen por grupo | Series de los últimos 7 días frente a un rango orientativo (pecho, espalda y piernas 10–20; hombros 8–20; brazos 6–16; core 4–16). Avisa de falta de volumen (con ejercicios del catálogo), sobrecarga, subidas bruscas y más empuje que tirón. |
+| Running | Avisa si los km semanales suben más de un 10 %. |
+| InBody | Pérdida de músculo, piernas por debajo del 90 %, asimetría entre brazos de más de 5 puntos, o bajada de grasa manteniendo músculo. |
+
+Los umbrales están en `INSIGHT_RULES` (`src/Insights.gs`). Son guías generales de entrenamiento, no consejo médico ni personalizado.
+
+**Cargar el InBody:** añade una fila por medición en la pestaña `InBody`:
+- `usuario`: el nombre exacto con el que entras en la app.
+- `fecha`: la fecha de la medición.
+- Los valores del informe.
+- Los `*_pct`: el % de masa magra segmental respecto al ideal, que viene en el informe (100 = normal).
+
+Las columnas que no tengas puedes dejarlas vacías.
+
+### Activar Claude (opcional, de pago)
 
 1. Crea una API key en <https://platform.claude.com> (Console de Anthropic). Se paga aparte: **no** la cubre una suscripción de claude.ai.
 2. En Apps Script: *Configuración del proyecto → Propiedades de la secuencia de comandos → Añadir*:
@@ -136,13 +179,13 @@ La v1 está pensada para pocas personas de confianza:
 node test/server.test.js
 ```
 
-Ejecuta 21 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo y la petición a Claude.
+Ejecuta 28 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights.
 
 ```bash
 node test/ui.test.js
 ```
 
-Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga y ejercicio nuevo. Deja capturas en `test/screenshots/`.
+Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, ejercicio nuevo e insights. Deja capturas en `test/screenshots/`.
 
 Las simulaciones no sustituyen probar en Apps Script real: los locks, la caché y la API de Claude solo se comportan de verdad allí.
 
@@ -158,6 +201,7 @@ Sin estos secrets, el job de deploy se omite.
 
 ## Próximas fases
 
-- Dieta e InBody/Progreso (los diseños ya existen en el mockup).
+- Dieta e InBody/Progreso en la app (los diseños ya existen en el mockup). Hoy el InBody se carga a mano en el Sheet.
+- Insights que crucen InBody con el historial para ver qué ejercicios dan más progreso.
 - Historial y gráficas por ejercicio.
 - Login real y separación de datos para muchas cuentas.

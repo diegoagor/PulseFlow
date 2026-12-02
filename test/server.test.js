@@ -185,6 +185,120 @@ test('Claude: análisis semanal', () => {
   assert.match(req.body.messages[0].content, /Press de pecho en máquina/);
 });
 
+/* ---------------- Insights diarios ---------------- */
+const DAY = 86400000;
+const NOW = new Date('2026-12-02T10:00:00Z');
+const ago = (d) => new Date(NOW.getTime() - d * DAY).toISOString();
+const IEX = {
+  press: { id: 'press', modalidad_id: 'gym', grupo: 'Pecho', nombre: 'Press banca', metrica: 'peso_reps', objetivo: '3 × 8–10' },
+  sent: { id: 'sent', modalidad_id: 'gym', grupo: 'Piernas', nombre: 'Sentadilla', metrica: 'peso_reps', objetivo: '3 × 6–8' },
+  remo: { id: 'remo', modalidad_id: 'gym', grupo: 'Espalda', nombre: 'Remo con barra', metrica: 'peso_reps', objetivo: '3 × 8–10' },
+  curl: { id: 'curl', modalidad_id: 'gym', grupo: 'Brazos', nombre: 'Curl', metrica: 'peso_reps', objetivo: '' },
+  flex: { id: 'flex', modalidad_id: 'casa', grupo: 'Pecho', nombre: 'Flexiones', metrica: 'reps', objetivo: '3 × 10–15' },
+  run: { id: 'run', modalidad_id: 'running', grupo: 'Rodaje', nombre: 'Rodaje', metrica: 'distancia_tiempo', objetivo: '' }
+};
+const mk = (ex, sid, d, list) => list.map((x, i) => Object.assign({ id: sid + ex + i, session_id: sid, exercise_id: ex, n: i + 1, peso_kg: null, reps: null, rir: null, distancia_km: null, tiempo_s: null, ts: ago(d) }, x));
+const find = (out, pred) => out.find(pred);
+
+test('insights: sube peso si llegas al tope del rango con margen', () => {
+  const sets = mk('press', 's1', 2, [{ peso_kg: 60, reps: 10, rir: 2 }, { peso_kg: 60, reps: 10, rir: 1 }, { peso_kg: 60, reps: 10, rir: 1 }]);
+  const out = G.buildInsights_(sets, IEX, [], NOW);
+  const x = find(out, (i) => i.ref === 'press');
+  assert.strictEqual(x.nivel, 'subir');
+  assert.strictEqual(x.valor, 62.5);
+});
+
+test('insights: pierna sube 5 kg; RIR 0 mantiene; ejercicio sin objetivo usa 8–12', () => {
+  const sets = [
+    ...mk('sent', 's1', 1, [{ peso_kg: 100, reps: 8, rir: 2 }, { peso_kg: 100, reps: 8, rir: 1 }]),
+    ...mk('remo', 's1', 1, [{ peso_kg: 50, reps: 10, rir: 0 }, { peso_kg: 50, reps: 10, rir: 0 }]),
+    ...mk('curl', 's1', 1, [{ peso_kg: 12, reps: 12, rir: 2 }])
+  ];
+  const out = G.buildInsights_(sets, IEX, [], NOW);
+  assert.strictEqual(find(out, (i) => i.ref === 'sent').valor, 105);
+  assert.strictEqual(find(out, (i) => i.ref === 'remo').nivel, 'mantener');
+  const curl = find(out, (i) => i.ref === 'curl');
+  assert.strictEqual(curl.nivel, 'subir');
+  assert.strictEqual(curl.valor, 13, 'menos de 20 kg sube de 1 en 1');
+});
+
+test('insights: baja tras dos sesiones por debajo del rango; estancado tras 3 iguales', () => {
+  const bajar = [
+    ...mk('press', 's1', 5, [{ peso_kg: 80, reps: 6 }, { peso_kg: 80, reps: 5 }]),
+    ...mk('press', 's2', 2, [{ peso_kg: 80, reps: 6 }, { peso_kg: 80, reps: 6 }])
+  ];
+  const b = find(G.buildInsights_(bajar, IEX, [], NOW), (i) => i.ref === 'press');
+  assert.strictEqual(b.nivel, 'bajar');
+  assert.strictEqual(b.valor, 72.5);
+
+  const est = [
+    ...mk('press', 'a', 9, [{ peso_kg: 60, reps: 9 }, { peso_kg: 60, reps: 8 }]),
+    ...mk('press', 'b', 6, [{ peso_kg: 60, reps: 9 }, { peso_kg: 60, reps: 8 }]),
+    ...mk('press', 'c', 3, [{ peso_kg: 60, reps: 8 }, { peso_kg: 60, reps: 8 }])
+  ];
+  const e = find(G.buildInsights_(est, IEX, [], NOW), (i) => i.ref === 'press');
+  assert.strictEqual(e.nivel, 'alerta');
+  assert.match(e.titulo, /estancado/);
+});
+
+test('insights: volumen semanal por grupo, sobrecarga y desequilibrio', () => {
+  const sets = mk('press', 's1', 1, Array.from({ length: 22 }, () => ({ peso_kg: 60, reps: 8 })));
+  const out = G.buildInsights_(sets, IEX, [], NOW);
+  assert.ok(find(out, (i) => i.ref === 'Pecho' && /sobrecarga/.test(i.titulo)));
+  const esp = find(out, (i) => i.ref === 'Espalda' && i.tipo === 'grupo' && /sin entrenar/.test(i.titulo));
+  assert.ok(esp, 'espalda sin entrenar');
+  assert.match(esp.detalle, /Remo con barra/, 'sugiere ejercicios del catálogo');
+  assert.ok(find(out, (i) => /empuje que tirón/.test(i.titulo)));
+  assert.ok(!find(out, (i) => i.ref === 'Running'));
+});
+
+test('insights: sin entrenar en 7 días, flexiones fáciles y subida de km', () => {
+  const old = mk('press', 's1', 10, [{ peso_kg: 60, reps: 8 }]);
+  assert.ok(find(G.buildInsights_(old, IEX, [], NOW), (i) => /no has entrenado/.test(i.titulo)));
+  const sets = [
+    ...mk('flex', 's1', 1, [{ reps: 20 }, { reps: 18 }]),
+    ...mk('run', 'r1', 9, [{ distancia_km: 10 }]),
+    ...mk('run', 'r2', 2, [{ distancia_km: 14 }])
+  ];
+  const out = G.buildInsights_(sets, IEX, [], NOW);
+  assert.strictEqual(find(out, (i) => i.ref === 'flex').nivel, 'subir');
+  assert.match(find(out, (i) => i.ref === 'Running').titulo, /\+40%/);
+});
+
+test('insights: reglas InBody', () => {
+  const ib = [
+    { fecha: '2026-10-01', peso_kg: 80, musculo_kg: 36, grasa_kg: 15, pierna_der_pct: 95, pierna_izq_pct: 96, brazo_der_pct: 100, brazo_izq_pct: 100 },
+    { fecha: '2026-11-20', peso_kg: 79, musculo_kg: 35.2, grasa_kg: 14.5, pierna_der_pct: 88, pierna_izq_pct: 92, brazo_der_pct: 104, brazo_izq_pct: 97 }
+  ];
+  const out = G.buildInsights_([], IEX, ib, NOW);
+  assert.ok(find(out, (i) => /perdiendo músculo/.test(i.titulo)));
+  assert.ok(find(out, (i) => /piernas por debajo/.test(i.titulo)));
+  assert.ok(find(out, (i) => /asimetría/.test(i.titulo)));
+  ib[1].musculo_kg = 36.1;
+  assert.ok(find(G.buildInsights_([], IEX, ib, NOW), (i) => /bajas grasa/.test(i.titulo)));
+});
+
+test('insights: se guardan una vez al día y llegan en el bootstrap', () => {
+  const boot = G.apiBootstrap(tokA);
+  assert.ok(Array.isArray(boot.insights) && boot.insights.length > 0);
+  assert.strictEqual(G.__triggers.length, 1, 'crea un activador diario');
+  assert.strictEqual(G.__triggers[0].fn, 'dailyInsights');
+  assert.strictEqual(G.__triggers[0].hour, 5);
+  const rows = () => G.readRows_('insights').filter((r) => r.user_id === userA.id).length;
+  const n = rows();
+  G.apiBootstrap(tokA);
+  assert.strictEqual(rows(), n, 'no recalcula ni duplica en el mismo día');
+  assert.strictEqual(G.__triggers.length, 1, 'no duplica el activador');
+  const fresh = G.apiRefreshInsights(tokA);
+  const m = rows();
+  assert.strictEqual(fresh.length, m);
+  G.apiRefreshInsights(tokA);
+  assert.strictEqual(rows(), m, 'recalcular reemplaza, no acumula');
+  G.dailyInsights();
+  assert.ok(G.readRows_('insights').some((r) => r.user_id !== userA.id), 'el activador calcula para todos');
+  assert.strictEqual(G.__lockHeld, 0);
+});
+
 test('el lock siempre se libera', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });

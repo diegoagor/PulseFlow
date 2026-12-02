@@ -141,7 +141,23 @@ function buildPage() {
   await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
   await page.click('[data-a="review"]');
   await page.waitForSelector('text=Entrenaste 2 días.');
+
+  // 12. Insights: recalcular, verlos en Inicio y aplicar el peso sugerido
+  await page.click('[data-a="insRefresh"]');
+  await page.waitForSelector('text=Insights actualizados');
   await shot('09-perfil');
+  await page.click('[data-a="nav"][data-v="train"] >> nth=0');
+  await page.click('[data-a="selEx"][data-id="gym-press-de-pecho-en-maquina"]');
+  await page.waitForSelector('.ins >> text=Press de pecho en máquina: sube a 57,5 kg');
+  await page.click('[data-a="insApply"]');
+  assert.match(await page.textContent('[data-a="kp"][data-k="peso"]'), /57,5 kg/);
+  await page.waitForSelector('text=según el insight de hoy');
+  await shot('10-insight-ejercicio');
+  await page.click('[data-a="finish"]');
+  await page.click('[data-a="finish"]');
+  await page.waitForSelector('text=Insights de hoy');
+  assert.strictEqual(await page.locator('.ins >> text=Press de pecho en máquina: sube a 57,5 kg').count(), 1);
+  await shot('11-insights-inicio');
   await browser.close();
 
   if (errors.length) { console.error('Errores en la página:\n' + errors.join('\n')); process.exit(1); }
