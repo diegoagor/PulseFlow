@@ -7,7 +7,7 @@ function exerciseOut_(e) {
   return {
     id: String(e.id), modalidad_id: String(e.modalidad_id), grupo: String(e.grupo || 'Otros'),
     nombre: String(e.nombre), metrica: METRICS.indexOf(e.metrica) >= 0 ? e.metrica : 'peso_reps',
-    objetivo: String(e.objetivo || '')
+    objetivo: String(e.objetivo || ''), tags: exerciseTags_(e)
   };
 }
 
@@ -42,18 +42,21 @@ function apiBootstrap(token) {
   // Una sesión abierta hace más de 18 h se considera abandonada.
   if (open && Date.now() - new Date(open.inicio).getTime() > 18 * 3600000) open = null;
 
-  var sets = [];
-  if (open) {
-    sets = readRows_('sets')
-      .filter(function (s) { return String(s.session_id) === String(open.id); })
-      .map(setOut_);
-  }
+  // Una sola lectura de Series: series de la sesión abierta y ejercicios recientes.
+  var sets = [], lastUse = {};
+  readRows_('sets').forEach(function (s) {
+    if (String(s.user_id) !== String(user.id)) return;
+    if (open && String(s.session_id) === String(open.id)) sets.push(setOut_(s));
+    var t = new Date(s.ts).getTime() || 0, id = String(s.exercise_id);
+    if (!lastUse[id] || t > lastUse[id]) lastUse[id] = t;
+  });
+  var recent = Object.keys(lastUse).sort(function (a, b) { return lastUse[b] - lastUse[a]; }).slice(0, 30);
   ensureDailyTrigger_();
   var insights = [];
   try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
-    session: open ? sessionOut_(open) : null, sets: sets, insights: insights,
+    session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
 }
@@ -201,6 +204,9 @@ function apiAddExercise(token, data) {
       nombre: nombre, metrica: metrica, objetivo: String(data.objetivo || '').trim().slice(0, 30),
       activo: true, creado_por: user.id, creado: new Date()
     };
+    var tags = (Array.isArray(data.tags) ? data.tags : []).map(function (t) { return String(t).replace(/[,;]/g, ' ').trim().slice(0, 20); })
+      .filter(Boolean).slice(0, 8);
+    e.tags = (tags.length ? tags : autoTags_(e)).join(', ');
     appendRows_('exercises', [e]);
     return { exercise: exerciseOut_(e), existed: false };
   });

@@ -63,10 +63,21 @@ function buildPage() {
   // 2. Empezar sesión de gym: se abre el selector
   await page.click('[data-a="startMod"][data-id="gym"]');
   await page.waitForSelector('#pick-q');
+  await shot('03-selector');
+  // Etiquetas: Espalda + Mancuernas deja solo el remo con mancuerna; Barra suma dentro de Material.
+  await page.click('[data-a="pickTag"][data-v="Espalda"]');
+  await page.click('[data-a="pickTag"][data-v="Mancuernas"]');
+  assert.deepStrictEqual(await page.locator('[data-a="pickEx"] .nm > span:first-child').allTextContents(), ['Remo con mancuerna']);
+  await page.click('[data-a="pickTag"][data-v="Barra"]');
+  assert.strictEqual(await page.locator('[data-a="pickEx"]').count(), 3, 'Espalda y (Mancuernas o Barra)');
+  await shot('03b-selector-etiquetas');
+  await page.click('[data-a="pickClear"]');
+  await page.click('[data-a="pickTag"][data-v="Pull"]');
+  assert.ok(await page.locator('[data-a="pickTag"][data-v="Pecho"]').count() === 0, 'oculta etiquetas sin resultados');
+  await page.click('[data-a="pickClear"]');
   await page.fill('#pick-q', 'pecho maq');
   await page.waitForSelector('[data-a="pickEx"][data-id="gym-press-de-pecho-en-maquina"]');
   assert.strictEqual(await page.locator('[data-a="pickEx"]').count(), 1, 'el buscador filtra');
-  await shot('03-selector');
   await page.click('[data-a="pickEx"][data-id="gym-press-de-pecho-en-maquina"]');
   await page.waitForSelector('text=Primera vez con este ejercicio');
 

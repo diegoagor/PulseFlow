@@ -299,6 +299,27 @@ test('insights: se guardan una vez al día y llegan en el bootstrap', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });
 
+test('etiquetas: automáticas, manuales y migración de la columna', () => {
+  const ex = G.apiBootstrap(tokA).exercises;
+  const by = (id) => ex.find((e) => e.id === id);
+  assert.deepStrictEqual([...by('gym-remo-con-mancuerna').tags], ['Espalda', 'Pull', 'Mancuernas']);
+  assert.deepStrictEqual([...by('gym-press-de-pecho-en-maquina').tags], ['Pecho', 'Push', 'Máquina']);
+  const r = G.apiAddExercise(tokA, { modalidad_id: 'gym', nombre: 'Pullover con mancuerna', grupo: 'Espalda', metrica: 'peso_reps', tags: ['Espalda', 'Pecho', 'Mancuernas', 'a,b'] });
+  assert.deepStrictEqual([...r.exercise.tags], ['Espalda', 'Pecho', 'Mancuernas', 'a b']);
+  const auto = G.apiAddExercise(tokA, { modalidad_id: 'gym', nombre: 'Remo T con barra', grupo: 'Espalda', metrica: 'peso_reps' });
+  assert.deepStrictEqual([...auto.exercise.tags], ['Espalda', 'Pull', 'Barra']);
+  // Un Sheet antiguo sin la columna "tags": se agrega sola y las etiquetas se calculan.
+  const sh = G.__SS.getSheetByName('Ejercicios');
+  const col = sh.data[0].indexOf('tags');
+  sh.data.forEach((row) => row.splice(col, 1));
+  G.checkedHeaders_ = {};
+  assert.deepStrictEqual([...G.apiBootstrap(tokA).exercises.find((e) => e.nombre === 'Remo con barra').tags], ['Espalda', 'Pull', 'Barra']);
+  assert.ok(sh.data[0].includes('tags'), 'columna tags agregada');
+  assert.strictEqual(G.fillTags() > 0, true);
+  assert.ok(G.readRows_('exercises').every((e) => String(e.tags).length > 0));
+  assert.ok(Array.isArray(G.apiBootstrap(tokA).recent));
+});
+
 test('el lock siempre se libera', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });

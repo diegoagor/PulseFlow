@@ -16,7 +16,7 @@ var SHEETS = {
   },
   exercises: {
     name: 'Ejercicios',
-    headers: ['id', 'modalidad_id', 'grupo', 'nombre', 'metrica', 'objetivo', 'activo', 'creado_por', 'creado']
+    headers: ['id', 'modalidad_id', 'grupo', 'nombre', 'metrica', 'objetivo', 'activo', 'creado_por', 'creado', 'tags']
   },
   sessions: {
     name: 'Sesiones',

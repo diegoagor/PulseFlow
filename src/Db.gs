@@ -20,7 +20,13 @@ function db_() {
   return ss;
 }
 
-/** Devuelve la pestaña; si no existe, la crea con sus encabezados. */
+var checkedHeaders_ = {};
+
+/**
+ * Devuelve la pestaña; si no existe, la crea con sus encabezados.
+ * Si a una pestaña existente le falta una columna nueva (p. ej. "tags"),
+ * la agrega al final de la fila 1.
+ */
 function sheet_(key) {
   var def = SHEETS[key];
   var ss = db_();
@@ -29,7 +35,12 @@ function sheet_(key) {
     sh = ss.insertSheet(def.name);
     sh.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
     sh.setFrozenRows(1);
+  } else if (!checkedHeaders_[key]) {
+    var hs = headers_(sh);
+    var missing = def.headers.filter(function (h) { return hs.indexOf(h) < 0; });
+    if (missing.length && hs.length) sh.getRange(1, hs.length + 1, 1, missing.length).setValues([missing]);
   }
+  checkedHeaders_[key] = true;
   return sh;
 }
 

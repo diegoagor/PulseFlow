@@ -23,7 +23,8 @@ var S = {
   review: null, reviewLoading: false,
   login: { users: [], needsCode: false, creating: false },
   sheet: null,               // 'picker' | 'create' | null
-  pick: { grupo: 'Todos', q: '' },
+  pick: { q: '', tags: [] },
+  recent: [], tagGroups: [], newTags: [],
   kp: null,                  // teclado numérico abierto
   busy: false
 };
@@ -259,6 +260,7 @@ function applyBootstrap(d) {
   S.user = d.user; store.set('pf_user', d.user);
   S.modalities = d.modalities; S.exercises = d.exercises; S.aiEnabled = d.aiEnabled;
   S.insights = d.insights || [];
+  S.recent = d.recent || []; S.tagGroups = d.tagGroups || [];
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -331,7 +333,7 @@ function startSession(modId) {
   rpc('apiStartSession', S.token, modId).then(function (s) {
     S.session = s; S.sets = []; S.sessionEx = []; S.cur = null; S.form = null; S.last = {}; S.ai = {};
     S.restStart = null; S.view = 'session'; S.busy = false; S.confirm = null;
-    S.sheet = 'picker'; S.pick = { grupo: 'Todos', q: '' };
+    S.sheet = 'picker'; S.pick = { q: '', tags: [] };
     render();
   }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
 }
@@ -498,14 +500,14 @@ function loadReview() {
 function createExercise() {
   var g = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
   var grupo = g('cx-grupo') === '__new' ? g('cx-grupo-new') : g('cx-grupo');
-  var data = { modalidad_id: S.session.modalidad_id, nombre: g('cx-nombre').trim(), grupo: grupo.trim(), metrica: g('cx-metrica'), objetivo: g('cx-objetivo').trim() };
+  var data = { modalidad_id: S.session.modalidad_id, nombre: g('cx-nombre').trim(), grupo: grupo.trim(), metrica: g('cx-metrica'), objetivo: g('cx-objetivo').trim(), tags: S.newTags.slice() };
   if (data.nombre.length < 2) return toast('Escribe el nombre del ejercicio.', true);
   if (!data.grupo) return toast('Elige o escribe un grupo.', true);
   S.busy = true; renderOverlay();
   rpc('apiAddExercise', S.token, data).then(function (r) {
     S.busy = false;
     if (!exById(r.exercise.id)) S.exercises.push(r.exercise);
-    S.sheet = null;
+    S.sheet = null; S.newTags = [];
     selectExercise(r.exercise.id);
     renderOverlay();
     toast(r.existed ? 'Ya existía: lo agregué a la sesión' : 'Ejercicio creado');
@@ -860,39 +862,101 @@ function keypadSheet() {
   return h;
 }
 
-function pickerList() {
-  // Cada palabra buscada debe aparecer en el nombre o el grupo ("pecho maq" encuentra "Press de pecho en máquina").
+/* ---------- Selector de ejercicios con etiquetas ----------
+   Dentro de una misma fila (p. ej. Material) las etiquetas suman (Barra O Mancuernas);
+   entre filas se combinan (Pecho Y Push Y Barra). */
+function tagCat(t) {
+  for (var i = 0; i < S.tagGroups.length; i++) if (S.tagGroups[i].tags.indexOf(t) >= 0) return S.tagGroups[i].name;
+  return 'Otras';
+}
+
+function pickBase() {
   var words = norm(S.pick.q).split(/\s+/).filter(Boolean);
-  var list = S.exercises.filter(function (e) {
+  return S.exercises.filter(function (e) {
     if (e.modalidad_id !== S.session.modalidad_id) return false;
-    if (S.pick.grupo !== 'Todos' && e.grupo !== S.pick.grupo) return false;
-    var hay = norm(e.nombre + ' ' + e.grupo);
+    var hay = norm(e.nombre + ' ' + e.grupo + ' ' + (e.tags || []).join(' '));
     return words.every(function (w) { return hay.indexOf(w) >= 0; });
   });
-  if (!list.length) return '<div class="empty">No hay ejercicios que coincidan.</div>';
-  var groups = {}, order = [];
-  list.forEach(function (e) { if (!groups[e.grupo]) { groups[e.grupo] = []; order.push(e.grupo); } groups[e.grupo].push(e); });
+}
+
+/** Filtra por las etiquetas elegidas, ignorando opcionalmente una fila (para los contadores). */
+function pickFilter(list, skipCat) {
+  var byCat = {};
+  S.pick.tags.forEach(function (t) { var c = tagCat(t); if (c !== skipCat) (byCat[c] = byCat[c] || []).push(t); });
+  var cats = Object.keys(byCat);
+  return list.filter(function (e) {
+    return cats.every(function (c) { return byCat[c].some(function (t) { return (e.tags || []).indexOf(t) >= 0; }); });
+  });
+}
+
+function pickerFilters() {
+  var base = pickBase();
+  var cats = S.tagGroups.map(function (g) { return { name: g.name, tags: g.tags.slice() }; });
+  var known = {};
+  cats.forEach(function (c) { c.tags.forEach(function (t) { known[t] = true; }); });
+  var others = [];
+  base.forEach(function (e) { (e.tags || []).forEach(function (t) { if (!known[t] && others.indexOf(t) < 0) others.push(t); }); });
+  if (others.length) cats.push({ name: 'Otras', tags: others.sort() });
+
   var h = '';
+  cats.forEach(function (c) {
+    var pool = pickFilter(base, c.name);
+    var chips = '';
+    c.tags.forEach(function (t) {
+      var on = S.pick.tags.indexOf(t) >= 0;
+      var n = pool.filter(function (e) { return (e.tags || []).indexOf(t) >= 0; }).length;
+      if (!n && !on) return;
+      chips += '<button class="chip sm' + (on ? ' on' : '') + '" data-a="pickTag" data-v="' + esc(t) + '" aria-pressed="' + on + '">' + esc(t) +
+        (on ? '' : ' <span class="n">' + n + '</span>') + '</button>';
+    });
+    if (chips) h += '<div class="frow"><span class="flbl">' + esc(c.name) + '</span><div class="chips wrap">' + chips + '</div></div>';
+  });
+  return h;
+}
+
+function pickItem(e) {
+  var inS = S.sessionEx.indexOf(e.id) >= 0;
+  var sub = (e.tags || []).filter(function (t) { return tagCat(t) !== 'Músculo'; }).join(' · ');
+  return '<button class="pick-item" data-a="pickEx" data-id="' + esc(e.id) + '"><span class="nm"><span>' + esc(e.nombre) + '</span>' +
+    (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') + '</span><span class="meta">' +
+    (inS ? '<span class="accent">en la sesión</span>' : esc(e.objetivo || '')) + '</span></button>';
+}
+
+function pickerList() {
+  var list = pickFilter(pickBase(), null);
+  if (!list.length) return '<div class="empty">No hay ejercicios con esos filtros.</div>';
+  var byName = function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); };
+  var h = '';
+  var filtering = S.pick.q.trim() || S.pick.tags.length;
+  if (filtering) {
+    h += '<div class="grp-title">' + list.length + (list.length === 1 ? ' ejercicio' : ' ejercicios') + '</div>';
+    list.sort(byName).forEach(function (e) { h += pickItem(e); });
+    return h;
+  }
+  // Sin filtros: primero los que usaste hace poco y luego el resto por grupo.
+  var rec = S.recent.filter(function (id) { return list.some(function (e) { return e.id === id; }); }).slice(0, 5);
+  if (rec.length) {
+    h += '<div class="grp-title">Recientes</div>';
+    rec.forEach(function (id) { h += pickItem(exById(id)); });
+  }
+  var groups = {}, order = [];
+  list.forEach(function (e) {
+    if (rec.indexOf(e.id) >= 0) return; if (!groups[e.grupo]) { groups[e.grupo] = []; order.push(e.grupo); } groups[e.grupo].push(e); });
   order.forEach(function (g) {
     h += '<div class="grp-title">' + esc(g) + '</div>';
-    groups[g].sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); }).forEach(function (e) {
-      var inS = S.sessionEx.indexOf(e.id) >= 0;
-      h += '<button class="pick-item" data-a="pickEx" data-id="' + esc(e.id) + '"><span>' + esc(e.nombre) + '</span><span class="meta">' + (inS ? '<span class="accent">en la sesión</span>' : esc(e.objetivo || '')) + '</span></button>';
-    });
+    groups[g].sort(byName).forEach(function (e) { h += pickItem(e); });
   });
   return h;
 }
 
 function pickerSheet() {
   var m = modById(S.session.modalidad_id);
-  var groups = ['Todos'];
-  S.exercises.forEach(function (e) { if (e.modalidad_id === S.session.modalidad_id && groups.indexOf(e.grupo) < 0) groups.push(e.grupo); });
   var h = '<div class="sheet" role="dialog" aria-label="Agregar ejercicio" data-stop="1">';
   h += '<div class="between"><div><h2>Agregar ejercicio</h2><div class="small muted">' + esc(m ? m.nombre : '') + '</div></div><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
-  h += '<input id="pick-q" class="input" placeholder="Buscar ejercicio" autocomplete="off" value="' + esc(S.pick.q) + '" aria-label="Buscar ejercicio">';
-  h += '<div class="chips">';
-  groups.forEach(function (g) { h += '<button class="chip' + (S.pick.grupo === g ? ' on' : '') + '" data-a="pickGroup" data-v="' + esc(g) + '">' + esc(g) + '</button>'; });
-  h += '</div><div class="sheet-body" id="pick-list">' + pickerList() + '</div>';
+  h += '<div class="search"><input id="pick-q" class="input" type="search" placeholder="Buscar: nombre, músculo, material…" autocomplete="off" value="' + esc(S.pick.q) + '" aria-label="Buscar ejercicio">' +
+    (S.pick.tags.length || S.pick.q ? '<button class="btn-text" data-a="pickClear">Limpiar</button>' : '') + '</div>';
+  h += '<div class="filters" id="pick-filters">' + pickerFilters() + '</div>';
+  h += '<div class="sheet-body" id="pick-list">' + pickerList() + '</div>';
   h += '<button class="btn btn-ghost" data-a="newEx">+ Crear ejercicio nuevo</button></div>';
   return h;
 }
@@ -906,11 +970,19 @@ function createSheet() {
   h += '<div class="between"><h2>Crear ejercicio</h2><button class="btn-text" data-a="backPicker">Volver</button></div>';
   h += '<div class="field"><label for="cx-nombre">Nombre</label><input id="cx-nombre" class="input" maxlength="60" value="' + esc(S.pick.q) + '" autocomplete="off"></div>';
   h += '<div class="field"><label for="cx-grupo">Grupo</label><select id="cx-grupo" class="input">' +
-    groups.map(function (g) { return '<option value="' + esc(g) + '"' + (g === S.pick.grupo ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') +
+    groups.map(function (g) { return '<option value="' + esc(g) + '"' + (S.pick.tags.indexOf(g) >= 0 ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('') +
     '<option value="__new">Otro grupo…</option></select></div>';
   h += '<div class="field" id="cx-grupo-new-wrap" style="display:none"><label for="cx-grupo-new">Nombre del grupo</label><input id="cx-grupo-new" class="input" maxlength="40" autocomplete="off"></div>';
   h += '<div class="field"><label for="cx-metrica">Qué se mide</label><select id="cx-metrica" class="input">' +
     Object.keys(METRIC_LABELS).map(function (k) { return '<option value="' + k + '"' + (k === defMetric ? ' selected' : '') + '>' + METRIC_LABELS[k] + '</option>'; }).join('') + '</select></div>';
+  h += '<div class="field"><label>Etiquetas (opcional: si no eliges, se ponen solas)</label>';
+  S.tagGroups.forEach(function (g) {
+    h += '<div class="chips wrap" style="margin-top:4px">' + g.tags.map(function (t) {
+      var on = S.newTags.indexOf(t) >= 0;
+      return '<button class="chip sm' + (on ? ' on' : '') + '" data-a="cxTag" data-v="' + esc(t) + '" aria-pressed="' + on + '">' + esc(t) + '</button>';
+    }).join('') + '</div>';
+  });
+  h += '</div>';
   h += '<div class="field"><label for="cx-objetivo">Objetivo (opcional)</label><input id="cx-objetivo" class="input" maxlength="30" placeholder="ej. 3 × 8–10" autocomplete="off"></div>';
   h += '<div class="small muted">Se agrega al catálogo compartido. Si ya existe uno con el mismo nombre, se usa ese.</div>';
   h += '<button class="btn btn-primary btn-block" data-a="createEx"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Crear y agregar') + '</button>';
@@ -973,15 +1045,25 @@ var actions = {
     startSession(d.id);
   },
   selEx: function (d) { selectExercise(d.id); },
-  openPicker: function () { S.sheet = 'picker'; S.pick = { grupo: 'Todos', q: '' }; renderOverlay(); },
+  openPicker: function () { S.sheet = 'picker'; S.pick = { q: '', tags: [] }; renderOverlay(); },
   closeSheet: function (d, el, ev) {
     if (S.kp) { if (S.busy) return; S.kp = null; }
     else S.sheet = null;
     renderOverlay();
   },
-  pickGroup: function (d) { S.pick.grupo = d.v; renderOverlay(); },
+  pickTag: function (d) {
+    var i = S.pick.tags.indexOf(d.v);
+    if (i >= 0) S.pick.tags.splice(i, 1); else S.pick.tags.push(d.v);
+    renderOverlay();
+  },
+  pickClear: function () { S.pick = { q: '', tags: [] }; renderOverlay(); },
+  cxTag: function (d) {
+    var i = S.newTags.indexOf(d.v);
+    if (i >= 0) S.newTags.splice(i, 1); else S.newTags.push(d.v);
+    renderOverlay();
+  },
   pickEx: function (d) { S.sheet = null; renderOverlay(); selectExercise(d.id); window.scrollTo(0, 0); },
-  newEx: function () { S.sheet = 'create'; renderOverlay(); var n = document.getElementById('cx-nombre'); if (n) n.focus(); },
+  newEx: function () { S.sheet = 'create'; S.newTags = S.pick.tags.slice(); renderOverlay(); var n = document.getElementById('cx-nombre'); if (n) n.focus(); },
   backPicker: function () { S.sheet = 'picker'; renderOverlay(); },
   createEx: function () { createExercise(); },
   unit: function (d) { setUnit(d.v); },
@@ -1051,6 +1133,8 @@ document.addEventListener('input', function (ev) {
     S.pick.q = ev.target.value;
     var list = document.getElementById('pick-list');
     if (list) list.innerHTML = pickerList();
+    var fl = document.getElementById('pick-filters');
+    if (fl) fl.innerHTML = pickerFilters();
   }
 });
 

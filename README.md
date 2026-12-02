@@ -9,6 +9,7 @@ Versión 1: pantalla de **Entreno** para pocos usuarios de confianza. Dieta y Pr
 | Función | Cómo |
 | --- | --- |
 | Tipos de entreno | Gym (pesas y máquinas), Gym en casa, CrossFit y Running/maratón. Cada uno tiene su catálogo de ejercicios por grupo. |
+| Selector con etiquetas | Filtra combinando etiquetas: músculo (Pecho, Espalda, Piernas…), tipo (Push, Pull) y material (Barra, Mancuernas, Máquina, Polea, Peso corporal…). Dentro de una fila suman (Barra **o** Mancuernas) y entre filas se combinan (Espalda **y** Pull **y** Barra). Cada etiqueta muestra cuántos ejercicios quedan, y las que dejarían la lista vacía se ocultan. Arriba salen tus ejercicios recientes. |
 | Catálogo editable | En `src/Seed.gs` o directamente en las pestañas `Modalidades` y `Ejercicios` del Sheet. Desde la app puedes crear ejercicios nuevos, y antes de crearlos se buscan duplicados. |
 | Precarga | Al elegir un ejercicio, la serie *n* se rellena con la serie *n* de la última vez. Dentro de la sesión, con la serie anterior. |
 | Edición rápida | Botones −/+ con salto configurable (+1, +2,5, +5, +10 kg; en lb, +2,5 a +25) y teclado numérico propio al tocar el número. |
@@ -30,6 +31,7 @@ src/
   Db.gs             Lectura/escritura del Sheet, locks
   Setup.gs          setup() y syncCatalog()
   Seed.gs           Catálogo inicial de ejercicios  ← edítalo
+  Tags.gs           Etiquetas automáticas de los ejercicios
   Auth.gs           Usuarios, PIN y tokens
   Api.gs            Funciones que llama la app
   Claude.gs         Integración con la API de Anthropic (opcional)
@@ -162,6 +164,11 @@ El system prompt va marcado para prompt caching, pero la API solo cachea a parti
 - **Desde el código:** edita `src/Seed.gs` (el formato está explicado arriba del archivo), haz `clasp push` y ejecuta `syncCatalog()`. Agrega lo que falte sin duplicar ni borrar.
 - **Desde la app:** "+ Ejercicio" → "Crear ejercicio nuevo".
 
+**Etiquetas:** columna `tags` de la pestaña `Ejercicios`, separadas por comas (ej. `Espalda, Pull, Mancuernas`).
+- Si la celda está vacía, se calculan solas a partir del nombre y el grupo (reglas en `src/Tags.gs`).
+- Si escribes algo, se usa tal cual. Puedes inventar etiquetas nuevas: aparecen en el selector en la fila "Otras".
+- `fillTags()` rellena las celdas vacías con las automáticas, para que puedas corregirlas a mano.
+
 No cambies los nombres de las columnas (fila 1). Sí puedes reordenarlas o agregar columnas propias.
 
 ## Seguridad: qué protege y qué no
@@ -179,13 +186,13 @@ La v1 está pensada para pocas personas de confianza:
 node test/server.test.js
 ```
 
-Ejecuta 28 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights.
+Ejecuta 29 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights y las etiquetas.
 
 ```bash
 node test/ui.test.js
 ```
 
-Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, ejercicio nuevo e insights. Deja capturas en `test/screenshots/`.
+Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, filtros por etiquetas, ejercicio nuevo e insights. Deja capturas en `test/screenshots/`.
 
 Las simulaciones no sustituyen probar en Apps Script real: los locks, la caché y la API de Claude solo se comportan de verdad allí.
 

@@ -71,6 +71,8 @@ function syncCatalog() {
             id: m.id + '-' + slug_(nombre), modalidad_id: m.id, grupo: grupo, nombre: nombre,
             metrica: metrica, objetivo: (parts[2] || '').trim(), activo: true, creado_por: 'seed', creado: now
           });
+          var last = newExs[newExs.length - 1];
+          last.tags = autoTags_(last).join(', ');
         });
       });
     });
