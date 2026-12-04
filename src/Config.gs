@@ -8,7 +8,9 @@
 var SHEETS = {
   users: {
     name: 'Usuarios',
-    headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado']
+    // Objetivos de dieta y cuerpo: se editan desde Perfil o en el Sheet.
+    headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado', 'sexo', 'altura_cm', 'peso_objetivo_kg',
+      'kcal_objetivo', 'proteina_objetivo_g', 'pct_proteina', 'pct_carbs', 'pct_grasas']
   },
   modalities: {
     name: 'Modalidades',
@@ -20,7 +22,44 @@ var SHEETS = {
   },
   sessions: {
     name: 'Sesiones',
-    headers: ['id', 'user_id', 'modalidad_id', 'inicio', 'fin']
+    headers: ['id', 'user_id', 'modalidad_id', 'inicio', 'fin', 'rutina_id']
+  },
+  // Rutinas propias: cada fila es un día ("Día 1 · Upper A"). Sus ejercicios van en Rutina_items.
+  routines: {
+    name: 'Rutinas',
+    headers: ['id', 'user_id', 'orden', 'tipo', 'modalidad_id', 'dia_semana', 'activo', 'creado']
+  },
+  routineItems: {
+    name: 'Rutina_items',
+    headers: ['id', 'rutina_id', 'orden', 'exercise_id', 'series', 'objetivo']
+  },
+  // Dieta. Valores por 100 g. categoria: proteina | carbohidrato | vegetal | grasa | fruta | lacteo | otro
+  foods: {
+    name: 'Alimentos',
+    headers: ['id', 'nombre', 'marca', 'categoria', 'kcal_100g', 'proteina_100g', 'carbs_100g', 'grasas_100g',
+      'porcion_g', 'fuente', 'creado_por', 'activo']
+  },
+  // Cada fila guarda sus kcal y macros ya calculados: si luego cambias un alimento, el historial no cambia.
+  meals: {
+    name: 'Comidas',
+    headers: ['id', 'user_id', 'fecha', 'tipo', 'alimento_id', 'receta_id', 'descripcion', 'gramos',
+      'kcal', 'proteina_g', 'carbs_g', 'grasas_g', 'origen', 'ts']
+  },
+  // Recetas: una fila por receta; sus ingredientes van en Receta_items (gramos para TODAS las raciones).
+  recipes: {
+    name: 'Recetas',
+    headers: ['id', 'nombre', 'raciones', 'descripcion', 'pasos', 'creado_por', 'creado', 'activo']
+  },
+  recipeItems: {
+    name: 'Receta_items',
+    headers: ['id', 'receta_id', 'alimento_id', 'gramos', 'nota']
+  },
+  // Peso y composición corporal (báscula Renpho o carga manual).
+  body: {
+    name: 'Balanza',
+    headers: ['id', 'user_id', 'fecha', 'peso_kg', 'imc', 'grasa_pct', 'masa_libre_grasa_kg', 'grasa_subcutanea_pct',
+      'grasa_visceral', 'agua_pct', 'musculo_esqueletico_pct', 'masa_muscular_kg', 'masa_osea_kg', 'proteina_pct',
+      'tmb_kcal', 'edad_metabolica', 'fuente', 'notas']
   },
   sets: {
     name: 'Series',

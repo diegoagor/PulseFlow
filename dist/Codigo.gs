@@ -12,7 +12,9 @@
 var SHEETS = {
   users: {
     name: 'Usuarios',
-    headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado']
+    // Objetivos de dieta y cuerpo: se editan desde Perfil o en el Sheet.
+    headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado', 'sexo', 'altura_cm', 'peso_objetivo_kg',
+      'kcal_objetivo', 'proteina_objetivo_g', 'pct_proteina', 'pct_carbs', 'pct_grasas']
   },
   modalities: {
     name: 'Modalidades',
@@ -24,7 +26,44 @@ var SHEETS = {
   },
   sessions: {
     name: 'Sesiones',
-    headers: ['id', 'user_id', 'modalidad_id', 'inicio', 'fin']
+    headers: ['id', 'user_id', 'modalidad_id', 'inicio', 'fin', 'rutina_id']
+  },
+  // Rutinas propias: cada fila es un día ("Día 1 · Upper A"). Sus ejercicios van en Rutina_items.
+  routines: {
+    name: 'Rutinas',
+    headers: ['id', 'user_id', 'orden', 'tipo', 'modalidad_id', 'dia_semana', 'activo', 'creado']
+  },
+  routineItems: {
+    name: 'Rutina_items',
+    headers: ['id', 'rutina_id', 'orden', 'exercise_id', 'series', 'objetivo']
+  },
+  // Dieta. Valores por 100 g. categoria: proteina | carbohidrato | vegetal | grasa | fruta | lacteo | otro
+  foods: {
+    name: 'Alimentos',
+    headers: ['id', 'nombre', 'marca', 'categoria', 'kcal_100g', 'proteina_100g', 'carbs_100g', 'grasas_100g',
+      'porcion_g', 'fuente', 'creado_por', 'activo']
+  },
+  // Cada fila guarda sus kcal y macros ya calculados: si luego cambias un alimento, el historial no cambia.
+  meals: {
+    name: 'Comidas',
+    headers: ['id', 'user_id', 'fecha', 'tipo', 'alimento_id', 'receta_id', 'descripcion', 'gramos',
+      'kcal', 'proteina_g', 'carbs_g', 'grasas_g', 'origen', 'ts']
+  },
+  // Recetas: una fila por receta; sus ingredientes van en Receta_items (gramos para TODAS las raciones).
+  recipes: {
+    name: 'Recetas',
+    headers: ['id', 'nombre', 'raciones', 'descripcion', 'pasos', 'creado_por', 'creado', 'activo']
+  },
+  recipeItems: {
+    name: 'Receta_items',
+    headers: ['id', 'receta_id', 'alimento_id', 'gramos', 'nota']
+  },
+  // Peso y composición corporal (báscula Renpho o carga manual).
+  body: {
+    name: 'Balanza',
+    headers: ['id', 'user_id', 'fecha', 'peso_kg', 'imc', 'grasa_pct', 'masa_libre_grasa_kg', 'grasa_subcutanea_pct',
+      'grasa_visceral', 'agua_pct', 'musculo_esqueletico_pct', 'masa_muscular_kg', 'masa_osea_kg', 'proteina_pct',
+      'tmb_kcal', 'edad_metabolica', 'fuente', 'notas']
   },
   sets: {
     name: 'Series',
@@ -186,6 +225,36 @@ function deleteById_(key, id) {
     if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 2); return true; }
   }
   return false;
+}
+
+/**
+ * Borra todas las filas que cumplan pred(fila). Llamar dentro de withLock_().
+ * Recorre de abajo arriba para que los números de fila no se desplacen.
+ */
+function deleteWhere_(key, pred) {
+  var sh = sheet_(key);
+  var rows = readRows_(key).filter(pred);
+  for (var i = rows.length - 1; i >= 0; i--) sh.deleteRow(rows[i]._row);
+  return rows.length;
+}
+
+/** Fecha 'yyyy-MM-dd' a partir de un Date de la celda o de un texto ya en ese formato. */
+function dateKey_(v) {
+  if (!v) return '';
+  var s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var d = new Date(v);
+  if (isNaN(d.getTime())) return '';
+  return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+/**
+ * Texto libre del usuario para guardar en el Sheet. Si empieza por = + - @ se
+ * le antepone un apóstrofo para que la hoja no lo ejecute como fórmula.
+ */
+function text_(v, max) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max || 200);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
 }
 
 /** Lee los ids de las últimas n filas (para evitar duplicados por reintentos). */
@@ -553,7 +622,46 @@ function findUser_(id) {
 }
 
 function publicUser_(u) {
-  return { id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg' };
+  return {
+    id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg',
+    sexo: String(u.sexo || '') === 'mujer' ? 'mujer' : 'hombre',
+    targets: targetsOf_(u)
+  };
+}
+
+/** Objetivos de dieta y cuerpo (con valores por defecto si la celda está vacía). */
+function targetsOf_(u) {
+  var pp = num_(u.pct_proteina), pc = num_(u.pct_carbs), pg = num_(u.pct_grasas);
+  // Admite 40 o 0,4 en el Sheet.
+  var pct = function (v, def) { return v === null ? def : (v <= 1 ? Math.round(v * 100) : v); };
+  return {
+    kcal: num_(u.kcal_objetivo), proteina_g: num_(u.proteina_objetivo_g),
+    pct_proteina: pct(pp, 30), pct_carbs: pct(pc, 40), pct_grasas: pct(pg, 30),
+    peso_objetivo_kg: num_(u.peso_objetivo_kg), altura_cm: num_(u.altura_cm)
+  };
+}
+
+/** Guarda sexo (para el mapa muscular) y objetivos desde Perfil. */
+function apiSetProfile(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var patch = {};
+  if (data.sexo !== undefined) {
+    if (data.sexo !== 'hombre' && data.sexo !== 'mujer') throw new Error('Valor inválido.');
+    patch.sexo = data.sexo;
+  }
+  var nums = { kcal_objetivo: [500, 6000, 0], proteina_objetivo_g: [20, 400, 0], pct_proteina: [5, 70, 0], pct_carbs: [0, 80, 0],
+    pct_grasas: [5, 70, 0], peso_objetivo_kg: [30, 300, 1], altura_cm: [100, 250, 0] };
+  Object.keys(nums).forEach(function (k) {
+    if (data[k] === undefined) return;
+    patch[k] = data[k] === '' || data[k] === null ? '' : clean_(data[k], nums[k][0], nums[k][1], nums[k][2]);
+  });
+  if (patch.pct_proteina !== undefined || patch.pct_carbs !== undefined || patch.pct_grasas !== undefined) {
+    var t = targetsOf_(Object.assign({}, user, patch));
+    if (t.pct_proteina + t.pct_carbs + t.pct_grasas !== 100) throw new Error('Los % de macros tienen que sumar 100.');
+  }
+  withLock_(function () { updateById_('users', user.id, patch); });
+  return publicUser_(Object.assign({}, user, patch));
 }
 
 /** Lista para la pantalla de entrada (solo id y nombre). */
@@ -641,7 +749,7 @@ function setOut_(s) {
 }
 
 function sessionOut_(s) {
-  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin) };
+  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin), rutina_id: String(s.rutina_id || '') };
 }
 
 /** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
@@ -656,8 +764,9 @@ function apiBootstrap(token) {
     .map(exerciseOut_);
 
   var open = null;
-  readRows_('sessions').forEach(function (s) {
-    if (String(s.user_id) !== String(user.id) || s.fin) return;
+  var mySessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
+  mySessions.forEach(function (s) {
+    if (s.fin) return;
     if (!open || new Date(s.inicio) > new Date(open.inicio)) open = s;
   });
   // Una sesión abierta hace más de 18 h se considera abandonada.
@@ -675,15 +784,24 @@ function apiBootstrap(token) {
   ensureDailyTrigger_();
   var insights = [];
   try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
+  var routines = routinesFor_(user.id);
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
+    routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
+    weeklyTargets: INSIGHT_RULES.weeklySets,
     session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
 }
 
-function apiStartSession(token, modalidadId) {
+function apiStartSession(token, modalidadId, rutinaId) {
   var user = requireUser_(token);
+  var rutina = null;
+  if (rutinaId) {
+    rutina = readRows_('routines').filter(function (r) { return String(r.id) === String(rutinaId); })[0];
+    if (!rutina || String(rutina.user_id) !== String(user.id)) throw new Error('Rutina no encontrada.');
+    modalidadId = rutina.modalidad_id || modalidadId || 'gym';
+  }
   var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(modalidadId); })[0];
   if (!mod) throw new Error('Modalidad no encontrada.');
   return withLock_(function () {
@@ -691,7 +809,7 @@ function apiStartSession(token, modalidadId) {
     readRows_('sessions').forEach(function (s) {
       if (String(s.user_id) === String(user.id) && !s.fin) updateById_('sessions', s.id, { fin: new Date() });
     });
-    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '' };
+    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '', rutina_id: rutina ? String(rutina.id) : '' };
     appendRows_('sessions', [s]);
     return sessionOut_(s);
   });
@@ -875,6 +993,556 @@ function apiHistory(token, days) {
     sessions: Object.keys(used).map(function (id) { return sessions[id]; }).filter(Boolean),
     sets: sets
   };
+}
+
+
+// ===== Routines.gs =====
+/**
+ * RUTINAS PROPIAS Y CONTROL DE LA SESIÓN.
+ *
+ * Una rutina es un "día" de tu plan: "Día 1 · Upper A", "Día 2 · Lower A"...
+ *  - Pestaña Rutinas: id, user_id, orden (el número del día), tipo (Upper A, Pierna...),
+ *    modalidad_id, dia_semana (1 = lunes … 7 = domingo, opcional), activo.
+ *  - Pestaña Rutina_items: los ejercicios de cada rutina, con series y objetivo.
+ *
+ * Qué rutina toca hoy:
+ *  1. Si alguna tiene dia_semana igual a hoy, esa.
+ *  2. Si no, la siguiente (por orden) a la de tu última sesión con rutina.
+ *  3. Si nunca usaste una rutina, la primera.
+ */
+
+function routineName_(r) { return 'Día ' + (num_(r.orden) || 1) + ' · ' + String(r.tipo || 'Rutina'); }
+
+/** Rutinas activas del usuario con sus ejercicios, ordenadas por día. */
+function routinesFor_(userId) {
+  var items = readRows_('routineItems');
+  return readRows_('routines')
+    .filter(function (r) { return String(r.user_id) === String(userId) && bool_(r.activo); })
+    .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+    .map(function (r) {
+      var its = items.filter(function (i) { return String(i.rutina_id) === String(r.id); })
+        .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+        .map(function (i) {
+          return { exercise_id: String(i.exercise_id), series: num_(i.series) || 3, objetivo: String(i.objetivo || '') };
+        });
+      return {
+        id: String(r.id), orden: num_(r.orden) || 1, tipo: String(r.tipo || ''), nombre: routineName_(r),
+        modalidad_id: String(r.modalidad_id || 'gym'), dia_semana: num_(r.dia_semana), items: its
+      };
+    });
+}
+
+/** Id de la rutina que toca hoy (o null si no hay rutinas). */
+function nextRoutineId_(routines, sessions, now) {
+  if (!routines.length) return null;
+  var dow = Number(Utilities.formatDate(now || new Date(), Session.getScriptTimeZone(), 'u')); // 1 = lunes
+  var byDay = routines.filter(function (r) { return r.dia_semana === dow; })[0];
+  if (byDay) return byDay.id;
+  var last = null;
+  sessions.forEach(function (s) {
+    if (!s.rutina_id) return;
+    if (!last || new Date(s.inicio) > new Date(last.inicio)) last = s;
+  });
+  if (!last) return routines[0].id;
+  var i = routines.map(function (r) { return r.id; }).indexOf(String(last.rutina_id));
+  return routines[(i + 1) % routines.length].id;
+}
+
+function apiRoutines(token) {
+  var user = requireUser_(token);
+  var routines = routinesFor_(user.id);
+  var sessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
+  return { routines: routines, next: nextRoutineId_(routines, sessions, new Date()) };
+}
+
+/**
+ * Crea o actualiza una rutina con su lista de ejercicios (reemplaza la anterior).
+ * data = { id?, orden, tipo, modalidad_id, dia_semana, items: [{exercise_id, series, objetivo}] }
+ */
+function apiSaveRoutine(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var tipo = text_(data.tipo, 40);
+  if (!tipo) throw new Error('Pon el tipo de entreno (ej. Upper A).');
+  var orden = Math.round(Number(data.orden) || 0);
+  if (orden < 1 || orden > 14) throw new Error('El número de día va de 1 a 14.');
+  var dia = data.dia_semana === null || data.dia_semana === '' || data.dia_semana === undefined ? '' : Math.round(Number(data.dia_semana));
+  if (dia !== '' && (dia < 1 || dia > 7)) throw new Error('Día de la semana inválido.');
+  var exIds = {};
+  readRows_('exercises').forEach(function (e) { exIds[String(e.id)] = true; });
+  var items = (Array.isArray(data.items) ? data.items : []).slice(0, 30).map(function (it, i) {
+    if (!exIds[String(it.exercise_id)]) throw new Error('Ejercicio no encontrado.');
+    return { exercise_id: String(it.exercise_id), series: clean_(it.series || 3, 1, 20, 0), objetivo: text_(it.objetivo, 30), orden: i + 1 };
+  });
+  if (!items.length) throw new Error('Agrega al menos un ejercicio.');
+  var modalidad = String(data.modalidad_id || 'gym');
+
+  return withLock_(function () {
+    var id = data.id ? String(data.id) : '';
+    if (id) {
+      var r = readRows_('routines').filter(function (x) { return String(x.id) === id; })[0];
+      if (!r || String(r.user_id) !== String(user.id)) throw new Error('Rutina no encontrada.');
+      updateById_('routines', id, { orden: orden, tipo: tipo, modalidad_id: modalidad, dia_semana: dia });
+      deleteWhere_('routineItems', function (x) { return String(x.rutina_id) === id; });
+    } else {
+      id = uuid_();
+      appendRows_('routines', [{ id: id, user_id: user.id, orden: orden, tipo: tipo, modalidad_id: modalidad, dia_semana: dia, activo: true, creado: new Date() }]);
+    }
+    appendRows_('routineItems', items.map(function (it) {
+      return { id: uuid_(), rutina_id: id, orden: it.orden, exercise_id: it.exercise_id, series: it.series, objetivo: it.objetivo };
+    }));
+    return apiRoutinesNoAuth_(user);
+  });
+}
+
+function apiRoutinesNoAuth_(user) {
+  var routines = routinesFor_(user.id);
+  var sessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
+  return { routines: routines, next: nextRoutineId_(routines, sessions, new Date()) };
+}
+
+/** Oculta la rutina (activo = FALSE). Las sesiones hechas con ella no se tocan. */
+function apiDeleteRoutine(token, id) {
+  var user = requireUser_(token);
+  return withLock_(function () {
+    var r = readRows_('routines').filter(function (x) { return String(x.id) === String(id); })[0];
+    if (!r || String(r.user_id) !== String(user.id)) throw new Error('Rutina no encontrada.');
+    updateById_('routines', r.id, { activo: false });
+    return apiRoutinesNoAuth_(user);
+  });
+}
+
+/**
+ * Cancela la sesión: la borra junto con todas sus series. Distinto de
+ * terminarla, que la guarda.
+ */
+function apiCancelSession(token, sessionId) {
+  var user = requireUser_(token);
+  var s = ownSession_(user, sessionId);
+  var touched = {};
+  var n = withLock_(function () {
+    var deleted = deleteWhere_('sets', function (x) {
+      if (String(x.session_id) !== String(s.id)) return false;
+      touched[String(x.exercise_id)] = true;
+      return true;
+    });
+    deleteById_('sessions', s.id);
+    return deleted;
+  });
+  Object.keys(touched).forEach(function (ex) { clearLastCache_(user.id, ex, s.id); });
+  return { ok: true, deleted: n };
+}
+
+/** Quita un ejercicio de la sesión: borra sus series de esta sesión (si las hay). */
+function apiRemoveExercise(token, sessionId, exerciseId) {
+  var user = requireUser_(token);
+  var s = ownSession_(user, sessionId);
+  var n = withLock_(function () {
+    return deleteWhere_('sets', function (x) {
+      return String(x.session_id) === String(s.id) && String(x.exercise_id) === String(exerciseId) && String(x.user_id) === String(user.id);
+    });
+  });
+  clearLastCache_(user.id, exerciseId, s.id);
+  return { ok: true, deleted: n };
+}
+
+
+// ===== SeedNutrition.gs =====
+/**
+ * CATÁLOGO INICIAL DE ALIMENTOS Y RECETAS — edítalo libremente.
+ *
+ * Se carga solo la primera vez que alguien abre Dieta (o al ejecutar syncNutrition()).
+ * syncNutrition() agrega lo que falte por id y nunca borra ni pisa lo que ya está.
+ *
+ * Alimento: [id, nombre, marca, categoria, kcal, proteína, carbos, grasas (por 100 g), porción g, fuente]
+ *  - Los "A0..." vienen de etiquetas reales que fotografiaste.
+ *  - Los "G..." son valores genéricos aproximados (tablas tipo USDA). Si tienes la
+ *    etiqueta del producto que compras, crea el alimento con sus valores.
+ *
+ * Receta: { id, nombre, raciones, descripcion, pasos, items: [[alimento_id, gramos para todas las raciones]] }
+ */
+var SEED_FOODS = [
+  ['A0001', 'Whey isolate vainilla (Gold Standard 100% Isolate)', 'Optimum Nutrition', 'proteina', 361, 83, 4, 1.2, 30, 'Etiqueta UE'],
+  ['A0002', 'Yogur griego natural', 'Carrefour', 'lacteo', 126, 3.6, 5, 9.9, 125, 'FatSecret, pendiente verificar con etiqueta'],
+  ['A0003', 'Atún claro al natural (escurrido)', 'Hacendado', 'proteina', 100, 23, 0.7, 0.6, 60, 'Etiqueta'],
+  ['A0004', 'Queso feta en cubos', 'Mercadona (Kolios)', 'lacteo', 277, 16, 1, 23.2, 30, 'Etiqueta'],
+  ['A0005', 'Yogur griego natural', 'Hacendado', 'lacteo', 124, 4.1, 4.3, 10, 125, 'FatSecret, pendiente verificar con etiqueta'],
+  ['A0006', 'Tiras de pollo (pechuga al horno)', 'Carrefour Classic', 'proteina', 108, 24, 0.8, 1, 140, 'Etiqueta'],
+  ['A0007', 'Patatas al vapor para microondas', 'Carrefour', 'carbohidrato', 73, 2.2, 16.1, 0.1, 200, 'Etiqueta'],
+  ['A0008', 'Pimientos del piquillo enteros', 'Hacendado', 'vegetal', 37, 1, 7.4, 0, 80, 'Etiqueta'],
+  ['G001', 'Pechuga de pollo (cruda)', '', 'proteina', 120, 22.5, 0, 2.6, 150, 'Genérico aprox.'],
+  ['G002', 'Huevo entero', '', 'proteina', 143, 12.6, 0.7, 9.5, 55, 'Genérico aprox.'],
+  ['G003', 'Salmón (crudo)', '', 'proteina', 208, 20.4, 0, 13.4, 150, 'Genérico aprox.'],
+  ['G004', 'Carne picada de ternera 95% magra (cruda)', '', 'proteina', 137, 21.4, 0, 5, 150, 'Genérico aprox.'],
+  ['G005', 'Lentejas cocidas', '', 'carbohidrato', 116, 9, 20.1, 0.4, 200, 'Genérico aprox.'],
+  ['G006', 'Garbanzos cocidos', '', 'carbohidrato', 164, 8.9, 27.4, 2.6, 150, 'Genérico aprox.'],
+  ['G007', 'Arroz blanco (crudo)', '', 'carbohidrato', 365, 7.1, 80, 0.7, 70, 'Genérico aprox.'],
+  ['G008', 'Arroz blanco (cocido)', '', 'carbohidrato', 130, 2.7, 28.2, 0.3, 180, 'Genérico aprox.'],
+  ['G009', 'Pasta (cruda)', '', 'carbohidrato', 371, 13, 74.7, 1.5, 80, 'Genérico aprox.'],
+  ['G010', 'Patata (cruda)', '', 'carbohidrato', 77, 2, 17.5, 0.1, 200, 'Genérico aprox.'],
+  ['G011', 'Batata / boniato (crudo)', '', 'carbohidrato', 86, 1.6, 20.1, 0.1, 200, 'Genérico aprox.'],
+  ['G012', 'Copos de avena', '', 'carbohidrato', 389, 16.9, 66.3, 6.9, 50, 'Genérico aprox.'],
+  ['G013', 'Tortitas de arroz', '', 'carbohidrato', 387, 8.2, 81.5, 2.8, 8, 'Genérico aprox.'],
+  ['G014', 'Pan crujiente de centeno (crispbread)', '', 'carbohidrato', 366, 7.9, 82.2, 1.3, 13, 'Genérico aprox.'],
+  ['G015', 'Brócoli', '', 'vegetal', 34, 2.8, 6.6, 0.4, 200, 'Genérico aprox.'],
+  ['G016', 'Tomate', '', 'vegetal', 18, 0.9, 3.9, 0.2, 120, 'Genérico aprox.'],
+  ['G017', 'Pimiento rojo', '', 'vegetal', 31, 1, 6, 0.3, 150, 'Genérico aprox.'],
+  ['G018', 'Espinacas', '', 'vegetal', 23, 2.9, 3.6, 0.4, 100, 'Genérico aprox.'],
+  ['G019', 'Rúcula / canónigos', '', 'vegetal', 25, 2.6, 3.7, 0.7, 40, 'Genérico aprox.'],
+  ['G020', 'Aceite de oliva', '', 'grasa', 884, 0, 0, 100, 13.5, 'Genérico aprox. (1 cda ≈ 13,5 g)'],
+  ['G021', 'Aguacate', '', 'grasa', 160, 2, 8.5, 14.7, 70, 'Genérico aprox.'],
+  ['G022', 'Plátano / banana', '', 'fruta', 89, 1.1, 22.8, 0.3, 120, 'Genérico aprox.'],
+  ['G023', 'Manzana', '', 'fruta', 52, 0.3, 13.8, 0.2, 180, 'Genérico aprox.'],
+  ['G024', 'Kiwi', '', 'fruta', 61, 1.1, 14.7, 0.5, 75, 'Genérico aprox.']
+];
+
+var SEED_RECIPES = [
+  { id: 'R-pollo-arroz', nombre: 'Arroz con pollo y verduras', raciones: 2, descripcion: 'Meal prep para 2 comidas.',
+    pasos: '1. Cuece el arroz (unos 15 min).\n2. Corta el pollo en dados y dóralo en la sartén con el aceite.\n3. Agrega el pimiento y el brócoli, 5–7 min.\n4. Mezcla con el arroz y reparte en 2 táperes.',
+    items: [['G001', 360], ['G007', 120], ['G015', 300], ['G017', 160], ['G020', 10]] },
+  { id: 'R-salmon-patata', nombre: 'Salmón con patata y brócoli', raciones: 1, descripcion: 'Horno o air fryer.',
+    pasos: '1. Patata en rodajas con la mitad del aceite, 200 °C 20 min.\n2. Añade el salmón y el brócoli con el resto del aceite, 12–15 min más.',
+    items: [['G003', 150], ['G010', 200], ['G015', 200], ['G020', 7]] },
+  { id: 'R-ensalada-atun', nombre: 'Ensalada de atún, garbanzos y feta', raciones: 1, descripcion: 'Sin cocinar, 5 minutos.',
+    pasos: '1. Escurre el atún y los garbanzos.\n2. Corta el tomate y mezcla todo con la rúcula.\n3. Termina con el feta y el aceite.',
+    items: [['A0003', 120], ['G006', 150], ['G016', 150], ['G019', 40], ['A0004', 30], ['G020', 5]] },
+  { id: 'R-pollo-patatas-piquillo', nombre: 'Pollo con patatas al vapor y piquillos', raciones: 1, descripcion: 'Todo listo del súper, 5 minutos.',
+    pasos: '1. Calienta la bolsa de patatas en el microondas (mitad de la bolsa).\n2. Sirve con las tiras de pollo y los piquillos.\n3. Aliña las patatas con el aceite.',
+    items: [['A0006', 140], ['A0007', 200], ['A0008', 80], ['G020', 7]] },
+  { id: 'R-yogur-whey', nombre: 'Bowl de yogur griego con whey y fruta', raciones: 1, descripcion: 'Desayuno o merienda alto en proteína.',
+    pasos: '1. Mezcla el whey con el yogur (añade un chorrito de agua si queda espeso).\n2. Corta la fruta por encima.',
+    items: [['A0005', 125], ['A0001', 30], ['G022', 100], ['G024', 75]] },
+  { id: 'R-avena-proteica', nombre: 'Avena proteica', raciones: 1, descripcion: 'Desayuno pre-entreno.',
+    pasos: '1. Cuece la avena con 200 ml de agua 3–4 min (o microondas 2 min).\n2. Fuera del fuego, mezcla el whey.\n3. Plátano en rodajas por encima.',
+    items: [['G012', 50], ['A0001', 30], ['G022', 100]] }
+];
+
+/** Agrega los alimentos y recetas de este archivo que falten (por id). Nunca borra. */
+function syncNutrition() {
+  return withLock_(function () {
+    var haveF = {}, haveR = {};
+    readRows_('foods').forEach(function (f) { haveF[String(f.id)] = true; });
+    readRows_('recipes').forEach(function (r) { haveR[String(r.id)] = true; });
+    var foods = SEED_FOODS.filter(function (f) { return !haveF[f[0]]; }).map(function (f) {
+      return { id: f[0], nombre: f[1], marca: f[2], categoria: f[3], kcal_100g: f[4], proteina_100g: f[5], carbs_100g: f[6],
+        grasas_100g: f[7], porcion_g: f[8], fuente: f[9], creado_por: 'seed', activo: true };
+    });
+    appendRows_('foods', foods);
+    var recs = SEED_RECIPES.filter(function (r) { return !haveR[r.id]; });
+    appendRows_('recipes', recs.map(function (r) {
+      return { id: r.id, nombre: r.nombre, raciones: r.raciones, descripcion: r.descripcion, pasos: r.pasos, creado_por: 'seed', creado: new Date(), activo: true };
+    }));
+    var items = [];
+    recs.forEach(function (r) {
+      r.items.forEach(function (it) { items.push({ id: uuid_(), receta_id: r.id, alimento_id: it[0], gramos: it[1], nota: '' }); });
+    });
+    appendRows_('recipeItems', items);
+    return { foods: foods.length, recipes: recs.length };
+  });
+}
+
+function ensureNutritionSeed_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('NUTRITION_SEED') === 'v1') return;
+  syncNutrition();
+  props.setProperty('NUTRITION_SEED', 'v1');
+}
+
+
+// ===== Diet.gs =====
+/**
+ * DIETA: alimentos, registro de comidas, recetas y resumen diario.
+ *
+ * Pestañas (ver Config.gs): Alimentos, Comidas, Recetas, Receta_items.
+ *  - Alimentos: valores por 100 g. Puedes agregar filas a mano en el Sheet.
+ *  - Comidas: cada fila guarda sus kcal y macros ya calculados (una "foto"),
+ *    así que cambiar un alimento después no altera días pasados.
+ *  - Recetas + Receta_items: para crear una receta desde el Sheet, agrega una
+ *    fila en Recetas (id, nombre, raciones, pasos) y una fila por ingrediente en
+ *    Receta_items (receta_id, alimento_id, gramos para TODAS las raciones).
+ *    También se crean desde la app ("Crear plato" → Guardar como receta).
+ */
+
+var MEAL_TYPES = ['Desayuno', 'Almuerzo', 'Merienda', 'Cena', 'Snack'];
+var FOOD_CATS = ['proteina', 'carbohidrato', 'vegetal', 'grasa', 'fruta', 'lacteo', 'otro'];
+
+function r1_(v) { return Math.round((Number(v) || 0) * 10) / 10; }
+
+function foodOut_(f) {
+  return {
+    id: String(f.id), nombre: String(f.nombre), marca: String(f.marca || ''),
+    categoria: FOOD_CATS.indexOf(String(f.categoria)) >= 0 ? String(f.categoria) : 'otro',
+    kcal: num_(f.kcal_100g) || 0, p: num_(f.proteina_100g) || 0, c: num_(f.carbs_100g) || 0, g: num_(f.grasas_100g) || 0,
+    porcion_g: num_(f.porcion_g), fuente: String(f.fuente || '')
+  };
+}
+
+/** kcal y macros de `gramos` de un alimento (salida de foodOut_). */
+function macrosOf_(food, gramos) {
+  var k = (Number(gramos) || 0) / 100;
+  return { kcal: Math.round(food.kcal * k), p: r1_(food.p * k), c: r1_(food.c * k), g: r1_(food.g * k) };
+}
+
+function foodsById_() {
+  var by = {};
+  readRows_('foods').forEach(function (f) { by[String(f.id)] = foodOut_(f); });
+  return by;
+}
+
+function recipesOut_(foods) {
+  var items = readRows_('recipeItems');
+  return readRows_('recipes').filter(function (r) { return bool_(r.activo); }).map(function (r) {
+    var raciones = num_(r.raciones) || 1;
+    var ing = items.filter(function (i) { return String(i.receta_id) === String(r.id); }).map(function (i) {
+      var f = foods[String(i.alimento_id)];
+      var g = num_(i.gramos) || 0;
+      return { alimento_id: String(i.alimento_id), nombre: f ? f.nombre : '(alimento borrado)', categoria: f ? f.categoria : 'otro',
+        gramos: g, nota: String(i.nota || ''), m: f ? macrosOf_(f, g) : { kcal: 0, p: 0, c: 0, g: 0 } };
+    });
+    var tot = ing.reduce(function (a, x) { return { kcal: a.kcal + x.m.kcal, p: a.p + x.m.p, c: a.c + x.m.c, g: a.g + x.m.g, gramos: a.gramos + x.gramos }; },
+      { kcal: 0, p: 0, c: 0, g: 0, gramos: 0 });
+    return {
+      id: String(r.id), nombre: String(r.nombre), raciones: raciones, descripcion: String(r.descripcion || ''), pasos: String(r.pasos || ''),
+      items: ing,
+      racion: { kcal: Math.round(tot.kcal / raciones), p: r1_(tot.p / raciones), c: r1_(tot.c / raciones), g: r1_(tot.g / raciones), gramos: Math.round(tot.gramos / raciones) }
+    };
+  }).sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+}
+
+/** Catálogo de dieta: alimentos, recetas y objetivos. Siembra el catálogo inicial la primera vez. */
+function apiDietBootstrap(token) {
+  var user = requireUser_(token);
+  ensureNutritionSeed_();
+  var foods = foodsById_();
+  var list = readRows_('foods').filter(function (f) { return bool_(f.activo); }).map(foodOut_)
+    .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+  // Alimentos que más usas, para tenerlos a mano.
+  var count = {};
+  readRows_('meals').forEach(function (m) {
+    if (String(m.user_id) === String(user.id) && m.alimento_id) count[String(m.alimento_id)] = (count[String(m.alimento_id)] || 0) + 1;
+  });
+  var frequent = Object.keys(count).filter(function (id) { return foods[id]; })
+    .sort(function (a, b) { return count[b] - count[a]; }).slice(0, 8);
+  return { foods: list, recipes: recipesOut_(foods), frequent: frequent, targets: targetsOf_(user), mealTypes: MEAL_TYPES };
+}
+
+function mealOut_(m) {
+  return {
+    id: String(m.id), fecha: dateKey_(m.fecha), tipo: String(m.tipo || 'Snack'), alimento_id: String(m.alimento_id || ''),
+    receta_id: String(m.receta_id || ''), descripcion: String(m.descripcion || ''), gramos: num_(m.gramos),
+    kcal: num_(m.kcal) || 0, p: num_(m.proteina_g) || 0, c: num_(m.carbs_g) || 0, g: num_(m.grasas_g) || 0
+  };
+}
+
+function sumMeals_(list) {
+  var t = list.reduce(function (a, m) { return { kcal: a.kcal + m.kcal, p: a.p + m.p, c: a.c + m.c, g: a.g + m.g }; }, { kcal: 0, p: 0, c: 0, g: 0 });
+  // % de kcal: se calcula con 4/4/9 kcal por gramo sobre la suma de macros.
+  var km = t.p * 4 + t.c * 4 + t.g * 9;
+  return {
+    kcal: Math.round(t.kcal), p: r1_(t.p), c: r1_(t.c), g: r1_(t.g),
+    pct_p: km ? Math.round(t.p * 4 / km * 100) : 0, pct_c: km ? Math.round(t.c * 4 / km * 100) : 0, pct_g: km ? Math.round(t.g * 9 / km * 100) : 0
+  };
+}
+
+/** Comidas de un día (fecha 'yyyy-MM-dd') con totales. */
+function apiDietDay(token, fecha) {
+  var user = requireUser_(token);
+  var day = dateKey_(fecha) || dateKey_(new Date());
+  var list = readRows_('meals').filter(function (m) { return String(m.user_id) === String(user.id) && dateKey_(m.fecha) === day; }).map(mealOut_);
+  return { fecha: day, meals: list, totals: sumMeals_(list) };
+}
+
+/**
+ * Registra una o varias líneas de comida. Cada línea:
+ *  { id, fecha, tipo, alimento_id, gramos }             → macros calculados del alimento
+ *  { id, fecha, tipo, receta_id, raciones }             → macros de la receta × raciones
+ *  { id, fecha, tipo, descripcion, kcal, p, c, g }       → manual (comer fuera, etc.)
+ * El id lo genera el cliente: un reintento no duplica.
+ */
+function apiAddMeals(token, lines) {
+  var user = requireUser_(token);
+  if (!Array.isArray(lines) || !lines.length) return { saved: [] };
+  if (lines.length > 20) throw new Error('Demasiadas líneas en un envío.');
+  var foods = foodsById_(), recipes = null;
+  var rows = lines.map(function (l) {
+    if (!l.id || !/^[A-Za-z0-9-]{8,64}$/.test(String(l.id))) throw new Error('Id inválido.');
+    var fecha = dateKey_(l.fecha);
+    if (!fecha) throw new Error('Fecha inválida.');
+    var tipo = MEAL_TYPES.indexOf(l.tipo) >= 0 ? l.tipo : 'Snack';
+    var row = { id: String(l.id), user_id: user.id, fecha: fecha, tipo: tipo, alimento_id: '', receta_id: '', origen: 'App', ts: new Date() };
+    if (l.alimento_id) {
+      var f = foods[String(l.alimento_id)];
+      if (!f) throw new Error('Alimento no encontrado.');
+      var g = clean_(l.gramos, 1, 3000, 1);
+      if (g === '') throw new Error('Indica los gramos.');
+      var m = macrosOf_(f, g);
+      Object.assign(row, { alimento_id: f.id, descripcion: f.nombre + (f.marca ? ' (' + f.marca + ')' : ''), gramos: g, kcal: m.kcal, proteina_g: m.p, carbs_g: m.c, grasas_g: m.g });
+    } else if (l.receta_id) {
+      recipes = recipes || recipesOut_(foods);
+      var r = recipes.filter(function (x) { return x.id === String(l.receta_id); })[0];
+      if (!r) throw new Error('Receta no encontrada.');
+      var k = clean_(l.raciones || 1, 0.25, 10, 2);
+      Object.assign(row, { receta_id: r.id, descripcion: r.nombre + ' (' + String(k).replace('.', ',') + (k === 1 ? ' ración)' : ' raciones)'),
+        gramos: Math.round(r.racion.gramos * k), kcal: Math.round(r.racion.kcal * k), proteina_g: r1_(r.racion.p * k), carbs_g: r1_(r.racion.c * k), grasas_g: r1_(r.racion.g * k) });
+    } else {
+      var d = text_(l.descripcion, 120);
+      if (d.length < 2) throw new Error('Escribe qué comiste.');
+      Object.assign(row, { descripcion: d, gramos: clean_(l.gramos, 0, 3000, 1), kcal: clean_(l.kcal, 0, 5000, 0),
+        proteina_g: clean_(l.p, 0, 500, 1), carbs_g: clean_(l.c, 0, 800, 1), grasas_g: clean_(l.g, 0, 400, 1) });
+      if (row.kcal === '') throw new Error('Indica las kcal.');
+    }
+    return row;
+  });
+  withLock_(function () {
+    var seen = recentIds_('meals', 1000);
+    appendRows_('meals', rows.filter(function (r) { return !seen[r.id]; }));
+  });
+  return { saved: rows.map(function (r) { return r.id; }) };
+}
+
+function apiDeleteMeal(token, id) {
+  var user = requireUser_(token);
+  var m = readRows_('meals').filter(function (x) { return String(x.id) === String(id); })[0];
+  if (!m) return { ok: true };
+  if (String(m.user_id) !== String(user.id)) throw new Error('No puedes borrar comidas de otro usuario.');
+  withLock_(function () { deleteById_('meals', id); });
+  return { ok: true };
+}
+
+/** Totales por día de los últimos `days` días (incluido hoy). */
+function apiDietHistory(token, days) {
+  var user = requireUser_(token);
+  days = Math.max(1, Math.min(120, Number(days) || 14));
+  var tz = Session.getScriptTimeZone();
+  var keys = [];
+  for (var i = days - 1; i >= 0; i--) keys.push(Utilities.formatDate(new Date(Date.now() - i * 86400000), tz, 'yyyy-MM-dd'));
+  var by = {};
+  keys.forEach(function (k) { by[k] = []; });
+  readRows_('meals').forEach(function (m) {
+    if (String(m.user_id) !== String(user.id)) return;
+    var k = dateKey_(m.fecha);
+    if (by[k]) by[k].push(mealOut_(m));
+  });
+  return {
+    targets: targetsOf_(user),
+    days: keys.map(function (k) { var t = sumMeals_(by[k]); t.fecha = k; t.n = by[k].length; return t; })
+  };
+}
+
+/** Agrega un alimento al catálogo compartido (valores por 100 g). */
+function apiAddFood(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var nombre = text_(data.nombre, 80);
+  if (nombre.length < 2) throw new Error('Escribe el nombre del alimento.');
+  var cat = FOOD_CATS.indexOf(data.categoria) >= 0 ? data.categoria : 'otro';
+  var f = {
+    nombre: nombre, marca: text_(data.marca, 40), categoria: cat,
+    kcal_100g: clean_(data.kcal, 0, 950, 0), proteina_100g: clean_(data.p, 0, 100, 1),
+    carbs_100g: clean_(data.c, 0, 100, 1), grasas_100g: clean_(data.g, 0, 100, 1),
+    porcion_g: clean_(data.porcion_g, 0, 2000, 0), fuente: text_(data.fuente || 'Etiqueta (app)', 80), creado_por: user.id, activo: true
+  };
+  if (f.kcal_100g === '' || f.proteina_100g === '' || f.carbs_100g === '' || f.grasas_100g === '') throw new Error('Completa kcal, proteína, carbohidratos y grasas por 100 g.');
+  return withLock_(function () {
+    var dup = readRows_('foods').filter(function (x) { return norm_(x.nombre) === norm_(nombre) && norm_(x.marca) === norm_(f.marca); })[0];
+    if (dup) return { food: foodOut_(dup), existed: true };
+    f.id = 'U-' + uuid_().slice(0, 8);
+    appendRows_('foods', [f]);
+    return { food: foodOut_(f), existed: false };
+  });
+}
+
+/**
+ * Guarda una receta (nueva o editada).
+ * data = { id?, nombre, raciones, descripcion, pasos, items: [{alimento_id, gramos}] } — gramos para todas las raciones.
+ */
+function apiSaveRecipe(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var nombre = text_(data.nombre, 80);
+  if (nombre.length < 2) throw new Error('Ponle nombre a la receta.');
+  var foods = foodsById_();
+  var items = (Array.isArray(data.items) ? data.items : []).slice(0, 25).map(function (it) {
+    if (!foods[String(it.alimento_id)]) throw new Error('Alimento no encontrado.');
+    var g = clean_(it.gramos, 1, 5000, 1);
+    if (g === '') throw new Error('Faltan gramos en un ingrediente.');
+    return { alimento_id: String(it.alimento_id), gramos: g, nota: text_(it.nota, 60) };
+  });
+  if (!items.length) throw new Error('La receta necesita al menos un ingrediente.');
+  var raciones = clean_(data.raciones || 1, 1, 20, 0);
+  return withLock_(function () {
+    var id = data.id ? String(data.id) : '';
+    var base = { nombre: nombre, raciones: raciones, descripcion: text_(data.descripcion, 200), pasos: text_(data.pasos, 1500) };
+    if (id) {
+      var r = readRows_('recipes').filter(function (x) { return String(x.id) === id; })[0];
+      if (!r) throw new Error('Receta no encontrada.');
+      if (String(r.creado_por) !== String(user.id) && String(r.creado_por) !== 'seed') throw new Error('Solo puedes editar tus recetas.');
+      updateById_('recipes', id, base);
+      deleteWhere_('recipeItems', function (x) { return String(x.receta_id) === id; });
+    } else {
+      id = 'R-' + uuid_().slice(0, 8);
+      appendRows_('recipes', [Object.assign({ id: id, creado_por: user.id, creado: new Date(), activo: true }, base)]);
+    }
+    appendRows_('recipeItems', items.map(function (it) { return Object.assign({ id: uuid_(), receta_id: id }, it); }));
+    return { id: id, recipes: recipesOut_(foods) };
+  });
+}
+
+
+// ===== Body.gs =====
+/**
+ * PESO Y COMPOSICIÓN CORPORAL (pestaña Balanza).
+ *
+ * Se carga a mano desde la app (Progreso → Cuerpo → Registrar) o en el Sheet.
+ * La báscula Renpho no tiene una API pública que Apps Script pueda leer: sus
+ * datos viven en la app del móvil (y en Apple Health / Health Connect, que
+ * guardan los datos en el teléfono). Ver README, "Peso y báscula".
+ */
+
+var BODY_FIELDS = {
+  peso_kg: [20, 400, 2], imc: [10, 80, 1], grasa_pct: [2, 75, 1], masa_libre_grasa_kg: [10, 200, 1],
+  grasa_subcutanea_pct: [1, 70, 1], grasa_visceral: [1, 60, 0], agua_pct: [20, 80, 1],
+  musculo_esqueletico_pct: [10, 70, 1], masa_muscular_kg: [10, 150, 1], masa_osea_kg: [0.5, 10, 2],
+  proteina_pct: [5, 30, 1], tmb_kcal: [600, 5000, 0], edad_metabolica: [10, 100, 0]
+};
+
+function bodyOut_(r) {
+  // La fecha puede venir como Date (celda de fecha) o como texto escrito a mano ("2026-12-04 07:52").
+  var d = Object.prototype.toString.call(r.fecha) === '[object Date]' ? r.fecha : new Date(String(r.fecha).replace(' ', 'T'));
+  var o = { id: String(r.id || ''), fecha: isNaN(d.getTime()) ? '' : d.toISOString(), dia: dateKey_(r.fecha), fuente: String(r.fuente || ''), notas: String(r.notas || '') };
+  Object.keys(BODY_FIELDS).forEach(function (k) { o[k] = num_(r[k]); });
+  return o;
+}
+
+/** Todas las mediciones del usuario, de la más antigua a la más reciente. */
+function apiBody(token) {
+  var user = requireUser_(token);
+  var list = readRows_('body').filter(function (r) { return String(r.user_id) === String(user.id) && r.fecha; })
+    .map(bodyOut_).filter(function (x) { return x.fecha; }).sort(function (a, b) { return new Date(a.fecha) - new Date(b.fecha); });
+  return { items: list, targets: targetsOf_(user) };
+}
+
+/** Registra una medición. data = { fecha?, peso_kg, grasa_pct?, ... } */
+function apiAddBody(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var row = { id: uuid_(), user_id: user.id, fecha: data.fecha ? new Date(data.fecha) : new Date(), fuente: text_(data.fuente || 'Manual (app)', 40), notas: text_(data.notas, 120) };
+  if (isNaN(row.fecha.getTime())) throw new Error('Fecha inválida.');
+  Object.keys(BODY_FIELDS).forEach(function (k) {
+    var f = BODY_FIELDS[k];
+    row[k] = clean_(data[k], f[0], f[1], f[2]);
+  });
+  if (row.peso_kg === '') throw new Error('Indica el peso.');
+  withLock_(function () { appendRows_('body', [row]); });
+  return apiBody(token);
+}
+
+function apiDeleteBody(token, id) {
+  var user = requireUser_(token);
+  var r = readRows_('body').filter(function (x) { return String(x.id) === String(id); })[0];
+  if (r && String(r.user_id) !== String(user.id)) throw new Error('No puedes borrar mediciones de otro usuario.');
+  if (r) withLock_(function () { deleteById_('body', id); });
+  return apiBody(token);
 }
 
 

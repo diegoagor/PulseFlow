@@ -26,7 +26,15 @@ var S = {
   pick: { q: '', tags: [] },
   recent: [], tagGroups: [], newTags: [],
   edit: null,               // id de la serie que se está editando
-  prog: { days: 30, data: null, loading: false, ex: null, tip: null, sess: null },
+  prog: { days: 30, data: null, loading: false, ex: null, tip: null, sess: null, tab: 'train' },
+  homeTab: 'start',          // start | history | week | routines
+  routines: [], nextRoutine: null, weeklyTargets: {},
+  rEdit: null,               // rutina que se está editando
+  hist: { days: 30, data: null, loading: false, sess: null },
+  week: { data: null, loading: false },
+  body: { data: null, loading: false, form: false },
+  diet: { tab: 'today', date: null, boot: null, booting: false, day: null, dayLoading: false, add: null,
+    hist: null, histDays: 14, histLoading: false, plate: null, recipeId: null, slot: null, raciones: 1, tipo: null },
   kp: null,                  // teclado numérico abierto
   busy: false
 };
@@ -106,6 +114,18 @@ function modById(id) {
   for (var i = 0; i < S.modalities.length; i++) if (S.modalities[i].id === id) return S.modalities[i];
   return null;
 }
+function routineById(id) {
+  for (var i = 0; i < S.routines.length; i++) if (S.routines[i].id === id) return S.routines[i];
+  return null;
+}
+/** Series y objetivo que pide la rutina de la sesión para este ejercicio (o null). */
+function routineTarget(exId) {
+  var r = S.session ? routineById(S.session.rutina_id) : null;
+  if (!r) return null;
+  return r.items.filter(function (i) { return i.exercise_id === exId; })[0] || null;
+}
+var DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+var DOW_LONG = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 function nextN(exId) {
   return setsOf(exId).reduce(function (m, s) { return Math.max(m, s.n || 0); }, 0) + 1;
 }
@@ -267,6 +287,7 @@ function applyBootstrap(d) {
   S.modalities = d.modalities; S.exercises = d.exercises; S.aiEnabled = d.aiEnabled;
   S.insights = d.insights || [];
   S.recent = d.recent || []; S.tagGroups = d.tagGroups || [];
+  S.routines = d.routines || []; S.nextRoutine = d.nextRoutine || null; S.weeklyTargets = d.weeklyTargets || {};
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -276,7 +297,8 @@ function applyBootstrap(d) {
     getQueue().forEach(function (it) {
       if (it.sessionId === S.session.id && !have[it.set.id]) { var c = Object.assign({}, it.set, { pending: true }); S.sets.push(c); }
     });
-    var stored = store.get('pf_sx_' + S.session.id) || [];
+    var stored = store.get('pf_sx_' + S.session.id);
+    if (!stored) { var rr = routineById(S.session.rutina_id); stored = rr ? rr.items.map(function (i) { return i.exercise_id; }) : []; }
     S.sessionEx = [];
     stored.concat(S.sets.map(function (s) { return s.exercise_id; })).forEach(function (id) {
       if (exById(id) && S.sessionEx.indexOf(id) < 0) S.sessionEx.push(id);
@@ -333,15 +355,75 @@ function selectExercise(exId, quiet) {
   }
 }
 
-function startSession(modId) {
+function startSession(modId, rutId) {
   if (S.busy) return;
   S.busy = true; render();
-  rpc('apiStartSession', S.token, modId).then(function (s) {
+  rpc('apiStartSession', S.token, modId, rutId || '').then(function (s) {
     S.session = s; S.sets = []; S.sessionEx = []; S.cur = null; S.form = null; S.last = {}; S.ai = {};
     S.restStart = null; S.view = 'session'; S.busy = false; S.confirm = null;
-    S.sheet = 'picker'; S.pick = { q: '', tags: [] };
-    render();
+    var r = routineById(s.rutina_id);
+    if (r && r.items.length) {
+      // Sesión de rutina: los ejercicios del día ya quedan como pestañas.
+      r.items.forEach(function (i) { if (exById(i.exercise_id)) S.sessionEx.push(i.exercise_id); });
+      saveSessionEx();
+      S.sheet = null;
+      if (S.sessionEx.length) selectExercise(S.sessionEx[0], true);
+    } else {
+      S.sheet = 'picker'; S.pick = defaultPick();
+    }
+    render(); window.scrollTo(0, 0);
   }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
+}
+
+/** Filtro inicial del selector: la rutina de la sesión, o la que toca hoy si es de la misma modalidad. */
+function defaultPick() {
+  var rut = null;
+  if (S.session) {
+    if (S.session.rutina_id && routineById(S.session.rutina_id)) rut = S.session.rutina_id;
+    else { var n = routineById(S.nextRoutine); if (n && n.modalidad_id === S.session.modalidad_id) rut = n.id; }
+  }
+  return { q: '', tags: [], rut: rut, mode: 'session' };
+}
+
+/** Quita un ejercicio de la sesión y borra sus series (aquí y en el Sheet). */
+function removeExercise(exId, thenPick) {
+  var mine = S.sets.filter(function (s) { return s.exercise_id === exId; });
+  var saved = mine.some(function (s) { return !s.pending; });
+  S.sets = S.sets.filter(function (s) { return s.exercise_id !== exId; });
+  setQueue(getQueue().filter(function (it) { return !(it.sessionId === S.session.id && it.set.exercise_id === exId); }));
+  var i = S.sessionEx.indexOf(exId);
+  if (i >= 0) S.sessionEx.splice(i, 1);
+  saveSessionEx();
+  S.confirm = null; S.edit = null;
+  if (S.cur === exId) {
+    S.cur = null; S.form = null;
+    var next = S.sessionEx[Math.min(i, S.sessionEx.length - 1)];
+    if (next) selectExercise(next, true);
+  }
+  var ex = exById(exId);
+  if (thenPick) { S.sheet = 'picker'; S.pick = defaultPick(); }
+  render();
+  toast((ex ? ex.nombre : 'Ejercicio') + ' quitado' + (mine.length ? ' (' + mine.length + (mine.length === 1 ? ' serie borrada)' : ' series borradas)') : ''));
+  if (saved) {
+    rpc('apiRemoveExercise', S.token, S.session.id, exId).catch(function (e) {
+      toast('No se pudieron borrar las series en el servidor: ' + e.message, true);
+    });
+  }
+}
+
+/** Cancela la sesión: borra todo lo registrado en ella. */
+function cancelSession() {
+  if (S.busy || !S.session) return;
+  var sid = S.session.id;
+  S.busy = true; render();
+  setQueue(getQueue().filter(function (it) { return it.sessionId !== sid; }));
+  rpc('apiCancelSession', S.token, sid).then(function () {
+    store.del('pf_sx_' + sid);
+    S.session = null; S.sets = []; S.sessionEx = []; S.cur = null; S.form = null; S.restStart = null;
+    S.busy = false; S.confirm = null; S.view = 'home'; S.homeTab = 'start'; S.week.data = null; S.hist.data = null;
+    render(); window.scrollTo(0, 0);
+    toast('Sesión cancelada: no se guardó nada');
+  }).catch(function (e) { S.busy = false; S.confirm = null; render(); toast(e.message, true); });
 }
 
 function finishSession() {
@@ -356,9 +438,14 @@ function finishSession() {
     var n = S.sets.length, ex = S.sessionEx.length;
     store.del('pf_sx_' + S.session.id);
     S.session = null; S.sets = []; S.sessionEx = []; S.cur = null; S.form = null; S.restStart = null;
-    S.busy = false; S.confirm = null; S.view = 'home'; render();
+    S.busy = false; S.confirm = null; S.view = 'home'; S.homeTab = 'start'; S.week.data = null; S.hist.data = null; render();
+    refreshRoutines();
     toast('Sesión guardada: ' + n + (n === 1 ? ' serie' : ' series') + ' en ' + ex + (ex === 1 ? ' ejercicio' : ' ejercicios'));
   }).catch(function (e) { S.busy = false; S.confirm = null; render(); toast(e.message, true); });
+}
+
+function refreshRoutines() {
+  return rpc('apiRoutines', S.token).then(function (r) { S.routines = r.routines; S.nextRoutine = r.next; render(); }).catch(function () {});
 }
 
 function buildSet(ex, f, n) {
@@ -555,7 +642,7 @@ function loadReview() {
 function createExercise() {
   var g = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
   var grupo = g('cx-grupo') === '__new' ? g('cx-grupo-new') : g('cx-grupo');
-  var data = { modalidad_id: S.session.modalidad_id, nombre: g('cx-nombre').trim(), grupo: grupo.trim(), metrica: g('cx-metrica'), objetivo: g('cx-objetivo').trim(), tags: S.newTags.slice() };
+  var data = { modalidad_id: pickMod(), nombre: g('cx-nombre').trim(), grupo: grupo.trim(), metrica: g('cx-metrica'), objetivo: g('cx-objetivo').trim(), tags: S.newTags.slice() };
   if (data.nombre.length < 2) return toast('Escribe el nombre del ejercicio.', true);
   if (!data.grupo) return toast('Elige o escribe un grupo.', true);
   S.busy = true; renderOverlay();
@@ -563,7 +650,8 @@ function createExercise() {
     S.busy = false;
     if (!exById(r.exercise.id)) S.exercises.push(r.exercise);
     S.sheet = null; S.newTags = [];
-    selectExercise(r.exercise.id);
+    if (S.pick.mode === 'routine' && S.rEdit) { addToRoutine(r.exercise.id); render(); }
+    else selectExercise(r.exercise.id);
     renderOverlay();
     toast(r.existed ? 'Ya existía: lo agregué a la sesión' : 'Ejercicio creado');
   }).catch(function (e) { S.busy = false; renderOverlay(); toast(e.message, true); });
@@ -667,20 +755,275 @@ function viewLogin() {
   return h;
 }
 
+function seg(action, cur, items) {
+  return '<div class="seg" role="tablist">' + items.map(function (it) {
+    return '<button role="tab" aria-selected="' + (cur === it[0]) + '" class="' + (cur === it[0] ? 'on' : '') + '" data-a="' + action + '" data-v="' + it[0] + '">' + it[1] + '</button>';
+  }).join('') + '</div>';
+}
+
 function viewHome() {
   var h = '<div class="top"><div><div class="kicker">' + esc(kickerDate()) + '</div><h1>Hola, ' + esc(S.user.nombre) + '</h1></div>' +
     '<button class="avatar" data-a="nav" data-v="profile" aria-label="Perfil">' + initials(S.user.nombre) + '</button></div>';
   h += '<div class="pad stack">';
-  if (S.session) {
-    var m = modById(S.session.modalidad_id);
-    h += '<button class="mod-card resume" data-a="nav" data-v="train"><div><div class="xs accent">SESIÓN EN CURSO</div><div class="t">' + esc(m ? m.nombre : '') + '</div>' +
-      '<div class="small muted">' + S.sets.length + ' series · desde ' + new Date(S.session.inicio).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + '</div></div><span class="arrow">→</span></button>';
-  }
-  h += '<div class="small muted" style="margin-top:8px">' + (S.session ? 'O empieza otra' : '¿Qué entrenas hoy?') + '</div>';
-  h += homeModalities();
-  h += insightsCard();
+  h += seg('homeTab', S.homeTab, [['start', 'Iniciar'], ['history', 'Historial'], ['week', 'Semana'], ['routines', 'Rutinas']]);
+  if (S.homeTab === 'history') h += homeHistory();
+  else if (S.homeTab === 'week') h += homeWeek();
+  else if (S.homeTab === 'routines') h += homeRoutines();
+  else h += homeStart();
   h += '</div>';
   return h + nav('train');
+}
+
+/* ---------- Iniciar ---------- */
+function homeStart() {
+  var h = '';
+  if (S.session) {
+    var m = modById(S.session.modalidad_id), rr = routineById(S.session.rutina_id);
+    h += '<button class="mod-card resume" data-a="nav" data-v="train"><div><div class="xs accent">SESIÓN EN CURSO</div><div class="t">' + esc(rr ? rr.nombre : m ? m.nombre : '') + '</div>' +
+      '<div class="small muted">' + S.sets.length + ' series · desde ' + new Date(S.session.inicio).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) + '</div></div><span class="arrow">→</span></button>';
+  }
+  var next = routineById(S.nextRoutine);
+  if (next) {
+    var confirming = S.confirm === 'rut:' + next.id;
+    var nSeries = next.items.reduce(function (a, i) { return a + (i.series || 0); }, 0);
+    h += '<div class="card stack today"><div class="between"><div><div class="xs accent">HOY TE TOCA</div><div style="font-size:20px;font-weight:700;margin-top:2px" class="display">' + esc(next.nombre) + '</div>' +
+      '<div class="small muted">' + next.items.length + ' ejercicios · ' + nSeries + ' series' + (next.dia_semana ? ' · los ' + DOW_LONG[next.dia_semana - 1] : '') + '</div></div></div>';
+    h += '<div class="rut-list">' + next.items.map(function (i) {
+      var ex = exById(i.exercise_id);
+      return '<div class="between small"><span>' + esc(ex ? ex.nombre : '¿?') + '</span><span class="muted num">' + i.series + ' × ' + esc(i.objetivo || (ex && ex.objetivo ? ex.objetivo.replace(/^\d+\s*[×x]\s*/, '') : '')) + '</span></div>';
+    }).join('') + '</div>';
+    h += '<button class="btn btn-primary btn-block" data-a="startRut" data-id="' + esc(next.id) + '"' + (S.busy ? ' disabled' : '') + '>' +
+      (S.busy ? '<span class="spinner"></span>' : confirming ? 'Toca otra vez: se cierra la sesión en curso' : 'Empezar ' + esc(next.nombre)) + '</button>';
+    var others = S.routines.filter(function (r) { return r.id !== next.id; });
+    if (others.length) {
+      h += '<div class="small muted">¿Hoy otra rutina?</div><div class="chips wrap">' + others.map(function (r) {
+        var c = S.confirm === 'rut:' + r.id;
+        return '<button class="chip sm' + (c ? ' warn-chip' : '') + '" data-a="startRut" data-id="' + esc(r.id) + '">' + (c ? 'Toca otra vez' : esc(r.nombre)) + '</button>';
+      }).join('') + '</div>';
+    }
+    h += '</div>';
+  } else {
+    h += '<div class="card stack"><div style="font-weight:600">Diseña tu rutina</div><div class="small muted">Crea tus días (Día 1 · Upper A, Día 2 · Lower A…) y la app te dirá qué toca hoy y te dejará los ejercicios listos.</div>' +
+      '<button class="btn btn-primary" data-a="newRoutine">Crear mi primera rutina</button></div>';
+  }
+  h += '<div class="small muted" style="margin-top:4px">' + (S.session ? 'O empieza otra sesión libre' : 'Sesión libre') + '</div>';
+  h += homeModalities();
+  h += insightsCard();
+  return h;
+}
+
+/* ---------- Historial ---------- */
+function loadHist(force) {
+  var H = S.hist;
+  if (H.loading || (H.data && H.data.days === H.days && !force)) return;
+  H.loading = true; render();
+  flush().then(function () { return rpc('apiHistory', S.token, H.days); }).then(function (r) {
+    H.data = r; H.loading = false; render();
+  }).catch(function (e) { H.loading = false; H.err = true; render(); toast(e.message, true); });
+}
+
+function homeHistory() {
+  var H = S.hist;
+  var h = '<div class="chips">' + [[7, '7 días'], [30, '30 días'], [90, '90 días'], [0, 'Todo']].map(function (r) {
+    return '<button class="chip' + (H.days === r[0] ? ' on' : '') + '" data-a="histDays" data-v="' + r[0] + '">' + r[1] + '</button>';
+  }).join('') + '</div>';
+  if (!H.data || H.data.days !== H.days) {
+    if (H.err) return h + '<div class="empty">No se pudo cargar. <button class="btn-text" data-a="retryLoad">Reintentar</button></div>';
+    setTimeout(loadHist, 0); return h + '<div class="loading"><span class="spinner"></span></div>';
+  }
+  if (!H.data.sessions.length) return h + '<div class="empty">No hay sesiones en este periodo.</div>';
+  return h + '<div class="card stack">' + sessionsList(H.data, H.sess, 'histSess') + '</div>';
+}
+
+/** Lista desplegable de sesiones (la usan Historial y Progreso). */
+function sessionsList(d, openId, action) {
+  var h = '';
+  d.sessions.slice().sort(function (a, b) { return new Date(b.inicio) - new Date(a.inicio); }).forEach(function (x) {
+    var ss = d.sets.filter(function (s) { return s.session_id === x.id; });
+    var exs = [];
+    ss.forEach(function (s) { if (exs.indexOf(s.exercise_id) < 0) exs.push(s.exercise_id); });
+    var m = modById(x.modalidad_id), rr = routineById(x.rutina_id), open = openId === x.id;
+    var dur = x.fin ? Math.round((new Date(x.fin) - new Date(x.inicio)) / 60000) : null;
+    h += '<button class="evo" data-a="' + action + '" data-id="' + esc(x.id) + '" aria-expanded="' + open + '"><span class="nm">' +
+      esc(new Date(x.inicio).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + esc(rr ? rr.nombre : m ? m.nombre : '') +
+      '<span class="small muted">' + exs.length + (exs.length === 1 ? ' ejercicio · ' : ' ejercicios · ') + ss.length + (ss.length === 1 ? ' serie' : ' series') +
+      (dur && dur > 0 && dur < 600 ? ' · ' + dur + ' min' : '') + '</span></span><span class="muted">' + (open ? '▴' : '▾') + '</span></button>';
+    if (open) {
+      h += '<div class="sess-detail">' + exs.map(function (id) {
+        var ex = exById(id);
+        var lines = ss.filter(function (s) { return s.exercise_id === id; }).sort(function (a, b) { return (a.n || 0) - (b.n || 0); })
+          .map(function (s) { return setText(s, ex ? ex.metrica : 'peso_reps'); });
+        return '<div><div style="font-weight:600">' + esc(ex ? ex.nombre : id) + '</div><div class="small muted num">' + esc(lines.join(' | ')) + '</div></div>';
+      }).join('') + '</div>';
+    }
+  });
+  return h;
+}
+
+/* ---------- Semana ---------- */
+var GROUP_ALIAS = { 'Tren inferior': 'Piernas', 'Fuerza': 'Piernas' };
+
+function mondayOf(d) {
+  var x = new Date(d); x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+
+function loadWeek(force) {
+  var W = S.week;
+  if (W.loading || (W.data && !force)) return;
+  W.loading = true; render();
+  flush().then(function () { return rpc('apiHistory', S.token, 14); }).then(function (r) {
+    W.data = r; W.loading = false; render();
+  }).catch(function (e) { W.loading = false; W.err = true; render(); toast(e.message, true); });
+}
+
+function weekStats(d, from, to) {
+  var sets = d.sets.filter(function (s) { var t = new Date(s.ts); return t >= from && t < to; });
+  var sess = {}, days = {}, groups = {}, vol = 0;
+  sets.forEach(function (s) {
+    sess[s.session_id] = 1;
+    var t = new Date(s.ts); days[(t.getDay() + 6) % 7] = 1;
+    var ex = exById(s.exercise_id);
+    if (!ex) return;
+    if (s.peso_kg && s.reps) vol += s.peso_kg * s.reps;
+    if (ex.metrica !== 'peso_reps' && ex.metrica !== 'reps') return;
+    var g = GROUP_ALIAS[ex.grupo] || ex.grupo;
+    groups[g] = (groups[g] || 0) + 1;
+  });
+  return { sets: sets.length, sessions: Object.keys(sess), days: days, groups: groups, vol: vol };
+}
+
+function homeWeek() {
+  var W = S.week;
+  if (!W.data) {
+    if (W.err) return '<div class="empty">No se pudo cargar. <button class="btn-text" data-a="retryLoad">Reintentar</button></div>';
+    setTimeout(loadWeek, 0); return '<div class="loading"><span class="spinner"></span></div>';
+  }
+  var mon = mondayOf(new Date()), next = new Date(mon.getTime() + 7 * 86400000), prevMon = new Date(mon.getTime() - 7 * 86400000);
+  var cur = weekStats(W.data, mon, next), prev = weekStats(W.data, prevMon, mon);
+  var today = (new Date().getDay() + 6) % 7;
+  var h = '<div class="card stack"><div class="between"><h2>Esta semana</h2><span class="xs muted">' + esc(shortDate(mon.toISOString())) + ' – ' + esc(shortDate(new Date(next.getTime() - 1).toISOString())) + '</span></div>';
+  h += '<div class="days">' + DOW.map(function (l, i) {
+    return '<div class="day' + (cur.days[i] ? ' on' : '') + (i === today ? ' today' : '') + '"><span>' + l + '</span><i></i></div>';
+  }).join('') + '</div>';
+  var delta = function (a, b) { if (!b) return ''; var d = a - b; return '<span class="small ' + (d > 0 ? 'accent' : d < 0 ? 'warn' : 'muted') + '"> ' + (d > 0 ? '+' : '') + d + '</span>'; };
+  var tile = function (v, l) { return '<div class="tile"><div class="v num">' + v + '</div><div class="small muted">' + l + '</div></div>'; };
+  h += '<div class="grid2">' + tile(cur.sessions.length + delta(cur.sessions.length, prev.sessions.length), 'sesiones (vs sem. pasada)') +
+    tile(cur.sets + delta(cur.sets, prev.sets), 'series') + '</div></div>';
+
+  // Plan: rutinas hechas esta semana.
+  if (S.routines.length) {
+    var done = {};
+    W.data.sessions.forEach(function (x) { if (x.rutina_id && new Date(x.inicio) >= mon && cur.sessions.indexOf(x.id) >= 0) done[x.rutina_id] = x.inicio; });
+    h += '<div class="card stack"><div class="between"><h2>Tu plan</h2><span class="xs muted">' + Object.keys(done).length + ' de ' + S.routines.length + ' hechas</span></div>';
+    S.routines.forEach(function (r) {
+      var d = done[r.id];
+      h += '<div class="between plan-row"><span><span class="' + (d ? 'accent' : 'dim') + '">' + (d ? '✓' : '○') + '</span> ' + esc(r.nombre) + '</span><span class="small muted">' +
+        (d ? esc(new Date(d).toLocaleDateString('es-ES', { weekday: 'short' })) : r.id === S.nextRoutine ? '<span class="accent">toca hoy</span>' : 'pendiente') + '</span></div>';
+    });
+    h += '</div>';
+  }
+
+  // Series por grupo frente al rango orientativo.
+  var T = S.weeklyTargets || {};
+  var groups = Object.keys(T);
+  Object.keys(cur.groups).forEach(function (g) { if (groups.indexOf(g) < 0) groups.push(g); });
+  if (groups.length) {
+    h += '<div class="card stack"><div class="between"><h2>Series por grupo</h2><span class="xs muted">desde el lunes</span></div>';
+    var maxV = Math.max.apply(null, groups.map(function (g) { return Math.max(cur.groups[g] || 0, T[g] ? T[g][1] : 0); }).concat([1]));
+    groups.forEach(function (g) {
+      var n = cur.groups[g] || 0, r = T[g];
+      var cls = !r ? '' : n < r[0] ? 'low' : n > r[1] ? 'high' : 'ok';
+      h += '<div class="gbar"><div class="between small"><span>' + esc(g) + '</span><span class="num ' + (cls === 'low' ? 'warn' : cls === 'high' ? 'danger' : cls === 'ok' ? 'accent' : 'muted') + '">' + n +
+        (r ? ' <span class="muted">/ ' + r[0] + '–' + r[1] + '</span>' : '') + (prev.groups[g] ? ' <span class="dim">(' + prev.groups[g] + ')</span>' : '') + '</span></div>' +
+        '<div class="track">' + (r ? '<span class="band" style="left:' + (r[0] / maxV * 100) + '%;width:' + ((r[1] - r[0]) / maxV * 100) + '%"></span>' : '') +
+        '<span class="fill ' + cls + '" style="width:' + Math.min(100, n / maxV * 100) + '%"></span></div></div>';
+    });
+    h += '<div class="xs muted">La franja es el rango orientativo semanal; entre paréntesis, la semana pasada.</div></div>';
+  }
+  return h;
+}
+
+/* ---------- Rutinas ---------- */
+function homeRoutines() {
+  var h = '<div class="small muted">Cada rutina es un día de tu plan. La app rota entre ellas (o usa el día de la semana que fijes) para saber qué te toca.</div>';
+  if (!S.routines.length) h += '<div class="empty">Todavía no tienes rutinas.</div>';
+  S.routines.forEach(function (r) {
+    var m = modById(r.modalidad_id);
+    var nS = r.items.reduce(function (a, i) { return a + (i.series || 0); }, 0);
+    h += '<button class="mod-card" data-a="editRoutine" data-id="' + esc(r.id) + '"><div style="min-width:0"><div class="t">' + esc(r.nombre) +
+      (r.id === S.nextRoutine ? ' <span class="badge">hoy</span>' : '') + '</div><div class="small muted">' + esc(m ? m.nombre : '') + ' · ' + r.items.length + ' ejercicios · ' + nS + ' series' +
+      (r.dia_semana ? ' · ' + DOW_LONG[r.dia_semana - 1] : '') + '</div></div><span class="arrow">›</span></button>';
+  });
+  h += '<button class="btn btn-ghost" data-a="newRoutine">+ Nueva rutina</button>';
+  return h;
+}
+
+function openRoutineEditor(r) {
+  var maxOrden = S.routines.reduce(function (a, x) { return Math.max(a, x.orden); }, 0);
+  S.rEdit = r ? { id: r.id, orden: r.orden, tipo: r.tipo, modalidad_id: r.modalidad_id, dia_semana: r.dia_semana || null,
+    items: r.items.map(function (i) { return { exercise_id: i.exercise_id, series: i.series, objetivo: i.objetivo }; }) }
+    : { id: null, orden: maxOrden + 1, tipo: '', modalidad_id: 'gym', dia_semana: null, items: [] };
+  S.view = 'routine'; S.confirm = null;
+  render(); window.scrollTo(0, 0);
+}
+
+var TIPO_SUGG = ['Upper A', 'Upper B', 'Lower A', 'Lower B', 'Push', 'Pull', 'Pierna', 'Torso', 'Full body', 'Cardio'];
+
+function viewRoutine() {
+  var R = S.rEdit;
+  var h = '<div class="top"><div><div class="kicker">' + (R.id ? 'Editar rutina' : 'Nueva rutina') + '</div><h1>Día ' + R.orden + ' · ' + esc(R.tipo || '…') + '</h1></div>' +
+    '<button class="btn-text" data-a="closeRoutine">Cerrar</button></div><div class="pad stack">';
+  h += '<div class="card stack">';
+  h += '<div class="between"><span>Día</span><div class="row"><button class="pmbtn" data-a="rOrden" data-v="-1" aria-label="Día anterior">−</button><span class="num" style="min-width:28px;text-align:center;font-weight:600">' + R.orden + '</span><button class="pmbtn" data-a="rOrden" data-v="1" aria-label="Día siguiente">+</button></div></div>';
+  h += '<div class="field"><label for="re-tipo">Tipo de entreno</label><input id="re-tipo" class="input" maxlength="40" placeholder="ej. Upper A" value="' + esc(R.tipo) + '" autocomplete="off"></div>';
+  h += '<div class="chips wrap">' + TIPO_SUGG.map(function (t) { return '<button class="chip sm' + (R.tipo === t ? ' on' : '') + '" data-a="rTipo" data-v="' + esc(t) + '">' + esc(t) + '</button>'; }).join('') + '</div>';
+  h += '<div class="field"><label>Modalidad</label><div class="chips wrap">' + S.modalities.map(function (m) {
+    return '<button class="chip sm' + (R.modalidad_id === m.id ? ' on' : '') + '" data-a="rMod" data-v="' + esc(m.id) + '">' + esc(m.nombre) + '</button>';
+  }).join('') + '</div></div>';
+  h += '<div class="field"><label>Día fijo de la semana (opcional)</label><div class="chips wrap"><button class="chip sm' + (!R.dia_semana ? ' on' : '') + '" data-a="rDow" data-v="0">Rotar</button>' +
+    DOW.map(function (l, i) { return '<button class="chip sm' + (R.dia_semana === i + 1 ? ' on' : '') + '" style="min-width:36px" data-a="rDow" data-v="' + (i + 1) + '" aria-label="' + DOW_LONG[i] + '">' + l + '</button>'; }).join('') + '</div></div>';
+  h += '</div>';
+
+  h += '<div class="card stack"><div class="between"><h2>Ejercicios</h2><span class="xs muted">' + R.items.length + '</span></div>';
+  if (!R.items.length) h += '<div class="small muted">Agrega los ejercicios de este día.</div>';
+  R.items.forEach(function (it, i) {
+    var ex = exById(it.exercise_id);
+    h += '<div class="ritem"><div class="between"><span style="font-weight:600;min-width:0">' + (i + 1) + '. ' + esc(ex ? ex.nombre : it.exercise_id) + '</span>' +
+      '<span class="row" style="gap:0"><button class="x" data-a="rMove" data-i="' + i + '" data-v="-1" aria-label="Subir"' + (i ? '' : ' disabled') + '>↑</button>' +
+      '<button class="x" data-a="rMove" data-i="' + i + '" data-v="1" aria-label="Bajar"' + (i < R.items.length - 1 ? '' : ' disabled') + '>↓</button>' +
+      '<button class="x" data-a="rDel" data-i="' + i + '" aria-label="Quitar">×</button></span></div>' +
+      '<div class="row"><span class="small muted">Series</span><button class="pmbtn" data-a="rSeries" data-i="' + i + '" data-v="-1">−</button><span class="num" style="min-width:20px;text-align:center">' + it.series + '</span>' +
+      '<button class="pmbtn" data-a="rSeries" data-i="' + i + '" data-v="1">+</button><input id="ri-obj-' + i + '" class="input sm" maxlength="30" placeholder="reps (ej. 8–10)" value="' + esc(it.objetivo) + '" autocomplete="off"></div></div>';
+  });
+  h += '<button class="btn btn-ghost" data-a="rAdd">+ Agregar ejercicios</button></div>';
+  h += '<button class="btn btn-primary btn-block" data-a="rSave"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Guardar rutina') + '</button>';
+  if (R.id) {
+    var c = S.confirm === 'delRut';
+    h += '<button class="btn btn-block ' + (c ? 'btn-danger' : 'btn-ghost') + '" data-a="rRemove">' + (c ? 'Toca otra vez para borrar la rutina' : 'Borrar rutina') + '</button>';
+  }
+  return h + '</div>' + nav('train');
+}
+
+function saveRoutine() {
+  var R = S.rEdit;
+  if (!R.tipo.trim()) return toast('Pon el tipo de entreno (ej. Upper A).', true);
+  if (!R.items.length) return toast('Agrega al menos un ejercicio.', true);
+  S.busy = true; render();
+  rpc('apiSaveRoutine', S.token, { id: R.id, orden: R.orden, tipo: R.tipo, modalidad_id: R.modalidad_id, dia_semana: R.dia_semana || '', items: R.items })
+    .then(function (r) {
+      S.routines = r.routines; S.nextRoutine = r.next; S.busy = false; S.rEdit = null; S.view = 'home'; S.homeTab = 'routines';
+      render(); window.scrollTo(0, 0); toast('Rutina guardada');
+    }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
+}
+
+function deleteRoutine() {
+  S.busy = true; render();
+  rpc('apiDeleteRoutine', S.token, S.rEdit.id).then(function (r) {
+    S.routines = r.routines; S.nextRoutine = r.next; S.busy = false; S.rEdit = null; S.confirm = null; S.view = 'home'; S.homeTab = 'routines';
+    render(); toast('Rutina borrada');
+  }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
 }
 
 function insightsCard() {
@@ -707,8 +1050,8 @@ function homeModalities() {
 }
 
 function viewSession() {
-  var m = modById(S.session.modalidad_id);
-  var h = '<div class="top"><div style="min-width:0"><div class="kicker">' + esc(kickerDate()) + '</div><h1>' + esc(m ? m.nombre : 'Sesión') + '</h1></div>' +
+  var m = modById(S.session.modalidad_id), rr = routineById(S.session.rutina_id);
+  var h = '<div class="top"><div style="min-width:0"><div class="kicker">' + esc(kickerDate()) + '</div><h1>' + esc(rr ? rr.nombre : m ? m.nombre : 'Sesión') + '</h1></div>' +
     '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none"><button class="avatar" data-a="nav" data-v="profile" aria-label="Perfil">' + initials(S.user.nombre) + '</button>' +
     '<div class="small muted num"><span data-t="elapsed"></span><span data-t="rest" class="accent"></span></div></div></div>';
 
@@ -719,8 +1062,10 @@ function viewSession() {
   h += '<div class="ex-tabs" role="tablist">';
   S.sessionEx.forEach(function (id) {
     var ex = exById(id); if (!ex) return;
-    var c = setsOf(id).length;
-    h += '<button class="ex-tab' + (S.cur === id ? ' on' : '') + '" role="tab" aria-selected="' + (S.cur === id) + '" data-a="selEx" data-id="' + esc(id) + '">' + esc(ex.nombre) + (c ? '<span class="cnt">' + c + '</span>' : '') + '</button>';
+    var c = setsOf(id).length, tg = routineTarget(id);
+    var done = tg && c >= tg.series;
+    h += '<button class="ex-tab' + (S.cur === id ? ' on' : '') + (done ? ' done' : '') + '" role="tab" aria-selected="' + (S.cur === id) + '" data-a="selEx" data-id="' + esc(id) + '">' + (done ? '✓ ' : '') + esc(ex.nombre) +
+      (tg ? '<span class="cnt">' + c + '/' + tg.series + '</span>' : c ? '<span class="cnt">' + c + '</span>' : '') + '</button>';
   });
   h += '<button class="ex-tab" style="color:var(--accent);border-style:dashed" data-a="openPicker">+ Ejercicio</button></div>';
 
@@ -732,9 +1077,11 @@ function viewSession() {
     h += '<div class="pad">' + exerciseCard(ex) + '</div>';
   }
 
-  var confirming = S.confirm === 'finish';
-  h += '<div class="pad" style="margin-top:16px"><button class="btn btn-block ' + (confirming ? 'btn-danger' : 'btn-ghost') + '" data-a="finish"' + (S.busy ? ' disabled' : '') + '>' +
-    (S.busy ? '<span class="spinner"></span>' : confirming ? 'Toca otra vez para terminar' : 'Terminar sesión') + '</button></div>';
+  var confirming = S.confirm === 'finish', cancelling = S.confirm === 'cancelSess';
+  h += '<div class="pad stack" style="margin-top:16px;gap:6px"><button class="btn btn-block ' + (confirming ? 'btn-danger' : 'btn-ghost') + '" data-a="finish"' + (S.busy ? ' disabled' : '') + '>' +
+    (S.busy ? '<span class="spinner"></span>' : confirming ? 'Toca otra vez para terminar y guardar' : 'Terminar sesión') + '</button>' +
+    '<button class="btn-text danger-text" data-a="cancelSess"' + (S.busy ? ' disabled' : '') + '>' +
+    (cancelling ? 'Toca otra vez: se borra todo lo de esta sesión (' + S.sets.length + (S.sets.length === 1 ? ' serie)' : ' series)') : 'Cancelar sesión (no guarda nada)') + '</button></div>';
   return h + nav('train');
 }
 
@@ -742,14 +1089,19 @@ function exerciseCard(ex) {
   var f = S.form;
   var today = setsOf(ex.id);
   var h = '<div class="card stack">';
+  var tg = routineTarget(ex.id);
+  var obj = tg ? tg.series + ' × ' + (tg.objetivo || (ex.objetivo || '').replace(/^\d+\s*[×x]\s*/, '') || '?') : ex.objetivo;
   h += '<div class="between"><div style="min-width:0"><div style="font-size:17px;font-weight:600">' + esc(ex.nombre) + '</div>' +
-    '<div class="small muted" style="margin-top:2px">' + esc(ex.grupo) + (ex.objetivo ? ' · Objetivo ' + esc(ex.objetivo) : '') + '</div></div>';
+    '<div class="small muted" style="margin-top:2px">' + esc(ex.grupo) + (obj ? ' · Objetivo ' + esc(obj) : '') + '</div></div>';
   if (ex.metrica === 'peso_reps') {
     h += '<div class="row" style="background:var(--field);border-radius:10px;padding:3px;flex:none">' +
       '<button class="chip' + (unit() === 'kg' ? ' on' : '') + '" style="border:0;min-width:40px;height:32px" data-a="unit" data-v="kg">kg</button>' +
       '<button class="chip' + (unit() === 'lb' ? ' on' : '') + '" style="border:0;min-width:40px;height:32px" data-a="unit" data-v="lb">lb</button></div>';
   }
   h += '</div>';
+  var rmC = S.confirm === 'rmEx:' + ex.id, swC = S.confirm === 'swapEx:' + ex.id;
+  h += '<div class="row ex-actions"><button class="btn-text sm" data-a="swapEx" data-id="' + esc(ex.id) + '">' + (swC ? 'Toca otra vez: borra ' + today.length + (today.length === 1 ? ' serie' : ' series') + ' y cambia' : '⇄ Cambiar ejercicio') + '</button>' +
+    '<button class="btn-text sm danger-text" data-a="rmEx" data-id="' + esc(ex.id) + '">' + (rmC ? 'Toca otra vez: borra ' + today.length + (today.length === 1 ? ' serie' : ' series') : '× Quitar') + '</button></div>';
 
   if (today.length) {
     h += '<div class="stack" style="gap:6px">';
@@ -845,6 +1197,15 @@ function viewProfile() {
   h += '<div class="pad stack">';
   h += '<div class="card between"><span>Unidad de peso</span><div class="row"><button class="chip' + (unit() === 'kg' ? ' on' : '') + '" data-a="unit" data-v="kg">kg</button><button class="chip' + (unit() === 'lb' ? ' on' : '') + '" data-a="unit" data-v="lb">lb</button></div></div>';
 
+  var t = S.user.targets || {};
+  var tf = function (id, label, v) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="input" inputmode="decimal" value="' + (v === null || v === undefined ? '' : esc(v)) + '" autocomplete="off"></div>'; };
+  h += '<div class="card stack"><h2>Objetivos</h2><div class="grid2">' + tf('pf-kcal', 'kcal al día', t.kcal) + tf('pf-prot', 'Proteína (g/día)', t.proteina_g) +
+    tf('pf-pp', '% kcal proteína', t.pct_proteina) + tf('pf-pc', '% kcal carbos', t.pct_carbs) + tf('pf-pg', '% kcal grasas', t.pct_grasas) +
+    tf('pf-peso', 'Peso objetivo (kg)', t.peso_objetivo_kg) + '</div>' +
+    '<div class="between"><span class="small muted">Figura del mapa muscular</span><div class="row"><button class="chip sm' + (S.user.sexo !== 'mujer' ? ' on' : '') + '" data-a="progSex" data-v="hombre">Hombre</button>' +
+    '<button class="chip sm' + (S.user.sexo === 'mujer' ? ' on' : '') + '" data-a="progSex" data-v="mujer">Mujer</button></div></div>' +
+    '<button class="btn btn-ghost" data-a="saveTargets"' + (S.busy ? ' disabled' : '') + '>Guardar objetivos</button></div>';
+
   h += '<div class="card stack"><div class="between"><h2>Insights</h2><span class="xs muted">' + S.insights.length + ' hoy</span></div>' +
     '<div class="small muted">Se recalculan solos una vez al día. Si acabas de entrenar, puedes recalcularlos ya.</div>' +
     '<button class="btn btn-ghost" data-a="insRefresh"' + (S.insLoading ? ' disabled' : '') + '>' + (S.insLoading ? '<span class="spinner"></span> Calculando…' : 'Recalcular ahora') + '</button></div>';
@@ -922,7 +1283,9 @@ function progressByExercise(d) {
 
 function viewProgress() {
   var P = S.prog;
-  var h = '<div class="top"><div><div class="kicker">Progreso</div><h1>Tu entreno</h1></div></div><div class="pad stack">';
+  var h = '<div class="top"><div><div class="kicker">Progreso</div><h1>' + (P.tab === 'body' ? 'Tu cuerpo' : 'Tu entreno') + '</h1></div></div><div class="pad stack">';
+  h += seg('progTab', P.tab, [['train', 'Entreno'], ['body', 'Peso y cuerpo']]);
+  if (P.tab === 'body') return h + viewBody() + '</div>' + nav('progress');
   h += '<div class="chips">' + RANGES.map(function (r) {
     return '<button class="chip' + (P.days === r[0] ? ' on' : '') + '" data-a="progDays" data-v="' + r[0] + '">' + r[1] + '</button>';
   }).join('') + '</div>';
@@ -961,6 +1324,9 @@ function viewProgress() {
   }
   h += '</div>';
 
+  h += setsRanking(d);
+  h += muscleMapCard(d);
+
   h += '<div class="card stack"><h2>Por ejercicio</h2><div class="small muted">Toca uno para ver su progresión.</div>';
   list.forEach(function (e) {
     var p = e.points[e.points.length - 1];
@@ -971,26 +1337,276 @@ function viewProgress() {
   });
   h += '</div>';
 
-  h += '<div class="card stack"><h2>Sesiones</h2>';
-  d.sessions.slice().sort(function (a, b) { return new Date(b.inicio) - new Date(a.inicio); }).forEach(function (x) {
-    var ss = d.sets.filter(function (s) { return s.session_id === x.id; });
-    var exs = [];
-    ss.forEach(function (s) { if (exs.indexOf(s.exercise_id) < 0) exs.push(s.exercise_id); });
-    var m = modById(x.modalidad_id), open = P.sess === x.id;
-    h += '<button class="evo" data-a="progSess" data-id="' + esc(x.id) + '" aria-expanded="' + open + '"><span class="nm">' +
-      esc(new Date(x.inicio).toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })) + ' · ' + esc(m ? m.nombre : '') +
-      '<span class="small muted">' + exs.length + (exs.length === 1 ? ' ejercicio · ' : ' ejercicios · ') + ss.length + (ss.length === 1 ? ' serie' : ' series') + '</span></span><span class="muted">' + (open ? '▴' : '▾') + '</span></button>';
-    if (open) {
-      h += '<div class="sess-detail">' + exs.map(function (id) {
-        var ex = exById(id);
-        var lines = ss.filter(function (s) { return s.exercise_id === id; }).sort(function (a, b) { return (a.n || 0) - (b.n || 0); })
-          .map(function (s) { return setText(s, ex ? ex.metrica : 'peso_reps'); });
-        return '<div><div style="font-weight:600">' + esc(ex ? ex.nombre : id) + '</div><div class="small muted num">' + esc(lines.join(' | ')) + '</div></div>';
-      }).join('') + '</div>';
-    }
-  });
+  h += '<div class="card stack"><h2>Sesiones</h2>' + sessionsList(d, P.sess, 'progSess');
   h += '</div></div>';
   return h + nav('progress');
+}
+
+/* ---------- Series por ejercicio: lo que más y menos entrenaste ---------- */
+function setsRanking(d) {
+  var count = {};
+  d.sets.forEach(function (s) { count[s.exercise_id] = (count[s.exercise_id] || 0) + 1; });
+  var list = Object.keys(count).filter(exById).map(function (id) { return { ex: exById(id), n: count[id] }; })
+    .sort(function (a, b) { return b.n - a.n || a.ex.nombre.localeCompare(b.ex.nombre, 'es'); });
+  if (!list.length) return '';
+  var max = list[0].n;
+  var row = function (x) {
+    return '<button class="rank" data-a="progEx" data-id="' + esc(x.ex.id) + '"><span class="nm">' + esc(x.ex.nombre) + '</span><span class="num small">' + x.n + '</span>' +
+      '<span class="track"><span class="fill ok" style="width:' + (x.n / max * 100) + '%"></span></span></button>';
+  };
+  var top = list.slice(0, 5), bottom = list.length > 5 ? list.slice(-Math.min(5, list.length - 5)).reverse() : [];
+  var h = '<div class="card stack"><div class="between"><h2>Series por ejercicio</h2><span class="xs muted">' + list.length + (list.length === 1 ? ' ejercicio' : ' ejercicios') + '</span></div>';
+  h += '<div class="xs accent">LO QUE MÁS ENTRENASTE</div>' + top.map(row).join('');
+  if (bottom.length) h += '<div class="xs warn" style="margin-top:6px">LO QUE MENOS</div>' + bottom.map(row).join('');
+  return h + '</div>';
+}
+
+/* ---------- Mapa muscular ----------
+   Cada ejercicio reparte sus series entre músculos: 1 = principal, 0,5 = secundario.
+   Verde = los más trabajados del periodo; rojo = los menos (o nada). */
+var MUSCLES = {
+  pecho: 'Pecho', hombros: 'Hombros', biceps: 'Bíceps', triceps: 'Tríceps', abdomen: 'Abdomen', oblicuos: 'Oblicuos',
+  trapecio: 'Trapecio', dorsales: 'Dorsales', lumbar: 'Lumbar', gluteos: 'Glúteos', cuadriceps: 'Cuádriceps',
+  femoral: 'Femoral', gemelos: 'Gemelos'
+};
+
+function musclesOf(ex) {
+  var n = norm(ex.nombre), tags = ex.tags || [], m = {};
+  var add = function (k, w) { m[k] = Math.max(m[k] || 0, w); };
+  var has = function (t) { return tags.indexOf(t) >= 0; };
+  if (has('Cardio') || ex.metrica === 'distancia_tiempo') return m;
+  if (has('Pecho')) { add('pecho', 1); if (/press|flexiones|fondos/.test(n)) { add('triceps', 0.5); add('hombros', 0.3); } }
+  if (has('Espalda')) {
+    add('dorsales', 1);
+    if (/remo/.test(n)) { add('trapecio', 0.5); add('biceps', 0.5); }
+    if (/jalon|dominadas|pull ?ups?|muscle/.test(n)) add('biceps', 0.5);
+    if (/peso muerto(?! rumano| a una)|deadlift/.test(n)) { add('lumbar', 1); add('gluteos', 0.5); add('femoral', 0.5); add('trapecio', 0.5); }
+  }
+  if (has('Hombros')) { add('hombros', 1); if (/press|push|jerk|thruster|handstand/.test(n)) add('triceps', 0.5); if (/face pull/.test(n)) add('trapecio', 0.5); }
+  if (has('Bíceps')) add('biceps', 1);
+  if (has('Tríceps')) add('triceps', has('Pecho') ? 0.5 : 1);
+  if (has('Core')) { if (/lateral/.test(n)) add('oblicuos', 1); else { add('abdomen', 1); add('oblicuos', 0.5); } }
+  if (has('Gemelos') || /gemelos/.test(n)) add('gemelos', 1);
+  if (has('Piernas') || has('Glúteos')) {
+    if (/extension de cuadriceps/.test(n)) add('cuadriceps', 1);
+    else if (/curl femoral/.test(n)) add('femoral', 1);
+    else if (/rumano|una pierna/.test(n)) { add('femoral', 1); add('gluteos', 0.7); add('lumbar', 0.3); }
+    else if (/hip thrust|puente/.test(n)) { add('gluteos', 1); add('femoral', 0.3); }
+    else if (/gemelos/.test(n)) {}
+    else if (/prensa|sentadilla|squat|zancada|bulgara|thruster|wall ball|box|clean|snatch/.test(n)) { add('cuadriceps', 1); add('gluteos', 0.5); }
+    else if (/peso muerto|deadlift/.test(n)) {}
+    else { add('cuadriceps', 0.5); add('femoral', 0.5); }
+    if (has('Glúteos')) add('gluteos', 0.5);
+  }
+  return m;
+}
+
+function muscleLoad(d) {
+  var load = {};
+  Object.keys(MUSCLES).forEach(function (k) { load[k] = 0; });
+  d.sets.forEach(function (s) {
+    var ex = exById(s.exercise_id);
+    if (!ex) return;
+    var m = musclesOf(ex);
+    Object.keys(m).forEach(function (k) { load[k] += m[k]; });
+  });
+  return load;
+}
+
+/** Rojo (0) → ámbar → verde (máximo). */
+function heatColor(t) {
+  var stops = [[255, 107, 91], [245, 181, 68], [74, 222, 128]];
+  t = Math.max(0, Math.min(1, t));
+  var i = t < 0.5 ? 0 : 1, f = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+  var a = stops[i], b = stops[i + 1];
+  return 'rgb(' + a.map(function (v, j) { return Math.round(v + (b[j] - v) * f); }).join(',') + ')';
+}
+
+function bodySvg(side, sex, load) {
+  var max = Math.max.apply(null, Object.keys(load).map(function (k) { return load[k]; }).concat([0.0001]));
+  var F = sex === 'mujer';
+  var sw = F ? 40 : 46, ww = F ? 24 : 28, hw = F ? 38 : 34;
+  var col = function (k) { return heatColor(load[k] / max); };
+  var mu = function (k, shape) { return shape.replace(/^<(\w+)/, '<$1 class="mu" data-m="' + k + '" fill="' + col(k) + '"'); };
+  var E = function (k, cx, cy, rx, ry) { return mu(k, '<ellipse cx="' + cx + '" cy="' + cy + '" rx="' + rx + '" ry="' + ry + '"><title>' + MUSCLES[k] + ': ' + fmtNum(load[k], 1) + ' series</title></ellipse>'); };
+  var P = function (k, d) { return mu(k, '<path d="' + d + '"><title>' + MUSCLES[k] + ': ' + fmtNum(load[k], 1) + ' series</title></path>'); };
+  var base = '<g class="base">' +
+    '<ellipse cx="80" cy="26" rx="14" ry="17"/><rect x="72" y="40" width="16" height="14" rx="4"/>' +
+    // torso
+    '<path d="M' + (80 - sw + 6) + ' 58 Q80 50 ' + (80 + sw - 6) + ' 58 L' + (80 + ww + 4) + ' 150 Q80 158 ' + (80 - ww - 4) + ' 150 Z"/>' +
+    // pelvis
+    '<path d="M' + (80 - ww - 4) + ' 146 L' + (80 + ww + 4) + ' 146 L' + (80 + hw) + ' 182 L80 192 L' + (80 - hw) + ' 182 Z"/>' +
+    // brazos y antebrazos
+    [-1, 1].map(function (sg) {
+      var x = 80 + sg * (sw + 3);
+      return '<ellipse cx="' + x + '" cy="102" rx="9" ry="22"/><ellipse cx="' + (x + sg * 4) + '" cy="142" rx="7" ry="20"/><ellipse cx="' + (x + sg * 6) + '" cy="168" rx="6" ry="8"/>' +
+        '<ellipse cx="' + (80 + sg * (hw - 15)) + '" cy="212" rx="15" ry="36"/><ellipse cx="' + (80 + sg * (hw - 16)) + '" cy="266" rx="10" ry="28"/><ellipse cx="' + (80 + sg * (hw - 16)) + '" cy="300" rx="9" ry="6"/>';
+    }).join('') + '</g>';
+  var g = '';
+  if (side === 'front') {
+    g += P('trapecio', 'M70 50 L80 56 L90 50 L' + (80 + sw - 12) + ' 60 L80 62 L' + (80 - sw + 12) + ' 60 Z');
+    [-1, 1].forEach(function (sg) {
+      g += E('hombros', 80 + sg * (sw - 5), 70, 10, 13);
+      g += E('pecho', 80 + sg * (F ? 14 : 15), F ? 84 : 79, F ? 14 : 15, F ? 12 : 13);
+      g += E('biceps', 80 + sg * (sw + 3), 102, 7, 16);
+      g += P('oblicuos', 'M' + (80 + sg * 13) + ' 98 L' + (80 + sg * (ww + 2)) + ' 102 L' + (80 + sg * (ww + 3)) + ' 146 L' + (80 + sg * 13) + ' 150 Z');
+      g += E('cuadriceps', 80 + sg * (hw - 15), 210, 12, 32);
+      g += E('gemelos', 80 + sg * (hw - 16), 262, 7, 20);
+    });
+    g += P('abdomen', 'M68 96 Q80 92 92 96 L92 150 Q80 156 68 150 Z');
+    g += '<path class="line" d="M80 96 V152 M68 112 H92 M68 128 H92"/>';
+  } else {
+    g += P('trapecio', 'M80 48 L' + (80 + sw - 8) + ' 62 L' + (80 + 10) + ' 76 L80 112 L' + (80 - 10) + ' 76 L' + (80 - sw + 8) + ' 62 Z');
+    [-1, 1].forEach(function (sg) {
+      g += E('hombros', 80 + sg * (sw - 5), 70, 10, 13);
+      g += P('dorsales', 'M' + (80 + sg * 11) + ' 80 L' + (80 + sg * (sw - 6)) + ' 80 L' + (80 + sg * (ww + 3)) + ' 130 L' + (80 + sg * 8) + ' 134 Z');
+      g += E('triceps', 80 + sg * (sw + 3), 102, 7, 16);
+      g += E('gluteos', 80 + sg * (F ? 15 : 13), 172, F ? 17 : 15, F ? 17 : 15);
+      g += E('femoral', 80 + sg * (hw - 15), 216, 11, 28);
+      g += E('gemelos', 80 + sg * (hw - 16), 262, 10, 22);
+    });
+    g += P('lumbar', 'M70 132 L90 132 L91 156 L69 156 Z');
+    g += '<path class="line" d="M80 112 V156"/>';
+  }
+  return '<svg class="bodymap" viewBox="0 0 160 312" role="img" aria-label="Mapa muscular ' + (side === 'front' ? 'de frente' : 'de espaldas') + '">' + base + g + '</svg>';
+}
+
+function muscleMapCard(d) {
+  var load = muscleLoad(d), sex = S.prog.sex || (S.user && S.user.sexo) || 'hombre';
+  var keys = Object.keys(MUSCLES).sort(function (a, b) { return load[b] - load[a]; });
+  var max = load[keys[0]] || 0.0001;
+  var h = '<div class="card stack"><div class="between"><h2>Mapa muscular</h2><div class="row" style="gap:4px">' +
+    '<button class="chip sm' + (sex === 'hombre' ? ' on' : '') + '" data-a="progSex" data-v="hombre">Hombre</button>' +
+    '<button class="chip sm' + (sex === 'mujer' ? ' on' : '') + '" data-a="progSex" data-v="mujer">Mujer</button></div></div>';
+  h += '<div class="bodies"><div><div class="xs muted center">FRENTE</div>' + bodySvg('front', sex, load) + '</div><div><div class="xs muted center">ESPALDA</div>' + bodySvg('back', sex, load) + '</div></div>';
+  h += '<div class="heat-legend"><span>menos</span><i></i><span>más</span></div>';
+  h += '<div class="mlist">' + keys.map(function (k) {
+    return '<div class="between small"><span><b class="dot" style="background:' + heatColor(load[k] / max) + '"></b>' + MUSCLES[k] + '</span><span class="num muted">' + fmtNum(load[k], 1) + '</span></div>';
+  }).join('') + '</div>';
+  h += '<div class="xs muted">Series ponderadas del periodo: músculo principal 1, secundario 0,5. Se recalcula con cada serie.</div>';
+  return h + '</div>';
+}
+
+/* ---------- Peso y cuerpo (pestaña Balanza) ---------- */
+var BODY_METRICS = [
+  ['peso_kg', 'Peso', 'kg', 1], ['grasa_pct', 'Grasa', '%', 1], ['masa_muscular_kg', 'Masa muscular', 'kg', 1],
+  ['grasa_visceral', 'Grasa visceral', '', 0], ['agua_pct', 'Agua', '%', 1], ['imc', 'IMC', '', 1]
+];
+
+function loadBody(force) {
+  var B = S.body;
+  if (B.loading || (B.data && !force)) return;
+  B.loading = true; render();
+  rpc('apiBody', S.token).then(function (r) { B.data = r; B.loading = false; render(); })
+    .catch(function (e) { B.loading = false; B.err = true; render(); toast(e.message, true); });
+}
+
+function viewBody() {
+  var B = S.body;
+  if (!B.data) {
+    if (B.err) return '<div class="empty">No se pudo cargar. <button class="btn-text" data-a="retryLoad">Reintentar</button></div>';
+    setTimeout(loadBody, 0); return '<div class="loading"><span class="spinner"></span></div>';
+  }
+  var items = B.data.items, t = B.data.targets || {};
+  var h = '';
+  if (!items.length) {
+    h += '<div class="card stack"><div class="muted">Aún no hay mediciones.</div></div>';
+  } else {
+    var last = items[items.length - 1], first = items[0];
+    var dW = last.peso_kg - first.peso_kg;
+    h += '<div class="card stack"><div class="between"><div><div class="xs muted">ÚLTIMA MEDICIÓN · ' + esc(new Date(last.fecha).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' })) + '</div>' +
+      '<div class="big num">' + fmtNum(last.peso_kg, 1) + ' <span class="muted" style="font-size:16px">kg</span></div></div>' +
+      (items.length > 1 ? '<div class="num ' + (dW < 0 ? 'accent' : dW > 0 ? 'warn' : 'muted') + '" style="text-align:right">' + (dW > 0 ? '+' : '') + fmtNum(dW, 1) + ' kg<div class="xs muted">desde ' + esc(shortDate(first.fecha)) + '</div></div>' : '') + '</div>';
+    if (t.peso_objetivo_kg) {
+      var start = Math.max(first.peso_kg, last.peso_kg), done = start - last.peso_kg, total = start - t.peso_objetivo_kg;
+      h += '<div class="small muted">Objetivo ' + fmtNum(t.peso_objetivo_kg, 1) + ' kg · faltan ' + fmtNum(Math.max(0, last.peso_kg - t.peso_objetivo_kg), 1) + ' kg</div>' +
+        '<div class="track"><span class="fill ok" style="width:' + (total > 0 ? Math.max(2, Math.min(100, done / total * 100)) : 100) + '%"></span></div>';
+    }
+    h += '<div class="grid3">' + BODY_METRICS.slice(1).map(function (m) {
+      var v = last[m[0]];
+      if (v === null || v === undefined) return '';
+      var prevVals = items.filter(function (x) { return x[m[0]] !== null && x[m[0]] !== undefined; });
+      var d = prevVals.length > 1 ? v - prevVals[0][m[0]] : null;
+      return '<div class="tile"><div class="v num" style="font-size:20px">' + fmtNum(v, m[3]) + '<span class="small muted"> ' + m[2] + '</span></div><div class="xs muted">' + m[1] +
+        (d !== null && Math.abs(d) >= 0.05 ? ' · ' + (d > 0 ? '+' : '') + fmtNum(d, 1) : '') + '</div></div>';
+    }).join('') + '</div></div>';
+    h += '<div class="card stack"><div class="between"><h2>Peso</h2><span class="xs muted">' + items.length + (items.length === 1 ? ' medición' : ' mediciones') + '</span></div>' +
+      simpleChart(items.map(function (x) { return { label: shortDate(x.fecha), v: x.peso_kg }; }), { unit: 'kg', target: t.peso_objetivo_kg }) + '</div>';
+    [['grasa_pct', 'Grasa corporal', '%'], ['masa_muscular_kg', 'Masa muscular', 'kg']].forEach(function (m) {
+      var pts = items.filter(function (x) { return x[m[0]] !== null; }).map(function (x) { return { label: shortDate(x.fecha), v: x[m[0]] }; });
+      if (pts.length) h += '<div class="card stack"><h2>' + m[1] + '</h2>' + (pts.length > 1 ? simpleChart(pts, { unit: m[2] }) : '<div class="small muted">Con 2 mediciones o más verás la tendencia.</div>') + '</div>';
+    });
+  }
+  h += '<button class="btn btn-primary btn-block" data-a="bodyForm">+ Registrar medición</button>';
+  if (items.length) {
+    h += '<div class="card stack"><h2>Mediciones</h2>' + items.slice().reverse().map(function (x) {
+      var c = S.confirm === 'delBody:' + x.id;
+      return '<div class="between list-row"><span>' + esc(new Date(x.fecha).toLocaleDateString('es-ES', { day: 'numeric', month: 'short', year: '2-digit' })) +
+        ' <span class="small muted">' + esc(x.fuente) + '</span></span><span class="row"><span class="num">' + fmtNum(x.peso_kg, 1) + ' kg' + (x.grasa_pct !== null ? ' · ' + fmtNum(x.grasa_pct, 1) + '%' : '') + '</span>' +
+        (x.id ? '<button class="x' + (c ? ' x-conf' : '') + '" data-a="delBody" data-id="' + esc(x.id) + '" aria-label="Borrar medición">' + (c ? 'Borrar' : '×') + '</button>' : '') + '</span></div>';
+    }).join('') + '</div>';
+  }
+  h += '<div class="xs muted">La báscula Renpho no permite leer sus datos desde aquí: cárgalos con el botón o en la pestaña Balanza del Sheet.</div>';
+  return h;
+}
+
+function bodySheet() {
+  var today = new Date().toISOString().slice(0, 10);
+  var f = function (id, label, ph) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="input" inputmode="decimal" placeholder="' + (ph || '') + '" autocomplete="off"></div>'; };
+  var h = '<div class="sheet" role="dialog" aria-label="Registrar medición" data-stop="1"><div class="sheet-body" style="gap:10px">';
+  h += '<div class="between"><h2>Registrar medición</h2><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="field"><label for="bd-fecha">Fecha</label><input id="bd-fecha" class="input" type="date" value="' + today + '" max="' + today + '"></div>';
+  h += '<div class="grid2">' + f('bd-peso_kg', 'Peso (kg) *', 'ej. 105,2') + f('bd-grasa_pct', 'Grasa (%)') + f('bd-masa_muscular_kg', 'Masa muscular (kg)') +
+    f('bd-grasa_visceral', 'Grasa visceral') + f('bd-agua_pct', 'Agua (%)') + f('bd-imc', 'IMC') + '</div>';
+  h += '<div class="small muted">Copia los valores de la app de Renpho. Solo el peso es obligatorio.</div>';
+  h += '<button class="btn btn-primary btn-block" data-a="saveBody"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Guardar') + '</button>';
+  return h + '</div></div>';
+}
+
+function saveBody() {
+  var v = function (k) { var el = document.getElementById('bd-' + k); return el ? el.value.replace(',', '.').trim() : ''; };
+  var data = { fecha: v('fecha') ? v('fecha') + 'T' + new Date().toTimeString().slice(0, 5) : '' };
+  ['peso_kg', 'grasa_pct', 'masa_muscular_kg', 'grasa_visceral', 'agua_pct', 'imc'].forEach(function (k) { if (v(k)) data[k] = Number(v(k)); });
+  if (!data.peso_kg) return toast('Indica el peso.', true);
+  if (data.fecha) data.fecha = new Date(data.fecha).toISOString();
+  S.busy = true; renderOverlay();
+  rpc('apiAddBody', S.token, data).then(function (r) {
+    S.body.data = r; S.busy = false; S.sheet = null; render(); toast('Medición guardada');
+  }).catch(function (e) { S.busy = false; renderOverlay(); toast(e.message, true); });
+}
+
+/** Gráfica de línea genérica: points = [{label, v}], opts = {unit, target, bars}. */
+function simpleChart(points, opts) {
+  opts = opts || {};
+  var W = 340, H = 160, L = 36, R = 12, T = 12, B = 22;
+  var vals = points.map(function (p) { return p.v; });
+  if (opts.target) vals = vals.concat([opts.target]);
+  var min = opts.bars ? 0 : Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+  if (min === max) { min -= 1; max += 1; }
+  var pad = (max - min) * 0.12; if (!opts.bars) min = Math.max(0, min - pad); max += pad;
+  var n = points.length;
+  var x = function (i) { return n === 1 ? (L + W - R) / 2 : L + (opts.bars ? (i + 0.5) * (W - L - R) / n : i * (W - L - R) / (n - 1)); };
+  var y = function (v) { return T + (1 - (v - min) / (max - min)) * (H - T - B); };
+  var g = '';
+  for (var k = 0; k <= 3; k++) {
+    var v = min + (max - min) * k / 3, yy = y(v);
+    g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + yy + '" y2="' + yy + '" class="grid"/><text x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end" class="axis">' + fmtNum(v, max - min < 10 ? 1 : 0) + '</text>';
+  }
+  if (opts.bars) {
+    var bw = Math.max(3, (W - L - R) / n * 0.62);
+    points.forEach(function (p, i) {
+      if (!p.v) return;
+      var over = opts.target && p.v > opts.target * 1.05;
+      g += '<rect class="bar' + (over ? ' over' : '') + '" x="' + (x(i) - bw / 2) + '" y="' + y(p.v) + '" width="' + bw + '" height="' + (y(min) - y(p.v)) + '" rx="2"><title>' + esc(p.label) + ': ' + fmtNum(p.v, 0) + '</title></rect>';
+    });
+  } else {
+    if (n > 1) g += '<polyline class="ln" points="' + points.map(function (p, i) { return x(i) + ',' + y(p.v); }).join(' ') + '"/>';
+    points.forEach(function (p, i) { g += '<circle class="pt" cx="' + x(i) + '" cy="' + y(p.v) + '" r="4"><title>' + esc(p.label) + ': ' + fmtNum(p.v, 1) + '</title></circle>'; });
+  }
+  if (opts.target) g += '<line class="target" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(opts.target) + '" y2="' + y(opts.target) + '"/><text x="' + (W - R) + '" y="' + (y(opts.target) - 4) + '" text-anchor="end" class="axis tgt">objetivo ' + fmtNum(opts.target, 0) + '</text>';
+  g += '<text x="' + x(0) + '" y="' + (H - 6) + '" text-anchor="' + (n === 1 ? 'middle' : 'start') + '" class="axis">' + esc(points[0].label) + '</text>';
+  if (n > 1) g += '<text x="' + x(n - 1) + '" y="' + (H - 6) + '" text-anchor="end" class="axis">' + esc(points[n - 1].label) + '</text>';
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img">' + g + '</svg>';
 }
 
 function progressDetail(exId) {
@@ -1047,6 +1663,379 @@ function lineChart(points, vals, weighted) {
   return '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Progresión por sesión">' + g + '</svg>' + tip;
 }
 
+/* ============================================================
+   Dieta
+   ============================================================ */
+var CAT_LABEL = { proteina: 'Proteína', carbohidrato: 'Carbohidratos', vegetal: 'Vegetales', grasa: 'Grasas', fruta: 'Fruta', lacteo: 'Lácteos', otro: 'Otros' };
+var CAT_ORDER = ['proteina', 'carbohidrato', 'vegetal', 'grasa', 'fruta', 'lacteo', 'otro'];
+var MEALS = ['Desayuno', 'Almuerzo', 'Merienda', 'Cena', 'Snack'];
+
+function todayKey() {
+  var d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function shiftDay(key, n) {
+  var p = key.split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2] + n);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function dayLabel(key) {
+  var p = key.split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2]);
+  var t = todayKey();
+  var pre = key === t ? 'Hoy · ' : key === shiftDay(t, -1) ? 'Ayer · ' : '';
+  return pre + d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/\./g, '');
+}
+/** Hora del día → tipo de comida por defecto. */
+function guessMeal() {
+  var h = new Date().getHours();
+  return h < 11 ? 'Desayuno' : h < 16 ? 'Almuerzo' : h < 20 ? 'Merienda' : 'Cena';
+}
+function foodById(id) { var f = S.diet.boot ? S.diet.boot.foods : []; for (var i = 0; i < f.length; i++) if (f[i].id === id) return f[i]; return null; }
+function recipeById(id) { var r = S.diet.boot ? S.diet.boot.recipes : []; for (var i = 0; i < r.length; i++) if (r[i].id === id) return r[i]; return null; }
+function macrosOf(f, g) { var k = (Number(g) || 0) / 100; return { kcal: Math.round(f.kcal * k), p: f.p * k, c: f.c * k, g: f.g * k }; }
+function pcts(m) {
+  var km = m.p * 4 + m.c * 4 + m.g * 9;
+  return km ? { p: Math.round(m.p * 4 / km * 100), c: Math.round(m.c * 4 / km * 100), g: Math.round(m.g * 9 / km * 100) } : { p: 0, c: 0, g: 0 };
+}
+function targets() { return (S.diet.boot && S.diet.boot.targets) || (S.user && S.user.targets) || {}; }
+function fmtK(n) { return Math.round(n).toLocaleString('es-ES'); }
+
+function loadDiet() {
+  var D = S.diet;
+  if (!D.date) D.date = todayKey();
+  if (!D.boot && !D.booting && !D.bootErr) {
+    D.booting = true;
+    rpc('apiDietBootstrap', S.token).then(function (r) { D.boot = r; D.booting = false; render(); })
+      .catch(function (e) { D.booting = false; D.bootErr = true; render(); toast(e.message, true); });
+  }
+  if ((!D.day || D.day.fecha !== D.date) && !D.dayLoading && D.dayErr !== D.date) loadDay();
+}
+function loadDay() {
+  var D = S.diet, date = D.date;
+  D.dayLoading = true;
+  rpc('apiDietDay', S.token, date).then(function (r) { D.day = r; D.dayLoading = false; D.dayErr = null; render(); })
+    .catch(function (e) { D.dayLoading = false; D.dayErr = date; render(); toast(e.message, true); });
+}
+
+function viewDiet() {
+  var D = S.diet;
+  loadDiet();
+  var h = '<div class="top"><div><div class="kicker">Alimentación</div><h1>' + ({ today: 'Tu día', plate: 'Crear plato', recipes: 'Recetas', progress: 'Progreso' }[D.tab]) + '</h1></div>' +
+    '<button class="avatar" data-a="nav" data-v="profile" aria-label="Perfil">' + initials(S.user.nombre) + '</button></div><div class="pad stack">';
+  h += seg('dietTab', D.tab, [['today', 'Hoy'], ['plate', 'Crear plato'], ['recipes', 'Recetas'], ['progress', 'Progreso']]);
+  if (!D.boot) return h + (D.bootErr ? '<div class="empty">No se pudo cargar. <button class="btn-text" data-a="dietRetry">Reintentar</button></div>' : '<div class="loading"><span class="spinner"></span></div>') + '</div>' + nav('diet');
+  if (D.tab === 'plate') h += dietPlate();
+  else if (D.tab === 'recipes') h += dietRecipes();
+  else if (D.tab === 'progress') h += dietProgress();
+  else h += dietToday();
+  return h + '</div>' + nav('diet');
+}
+
+function macroBar(m, t) {
+  var p = pcts(m);
+  var h = '<div class="mbar" aria-label="Reparto de kcal por macros"><span class="mp" style="width:' + p.p + '%"></span><span class="mc" style="width:' + p.c + '%"></span><span class="mg" style="width:' + p.g + '%"></span></div>';
+  h += '<div class="mleg small">' + [['mp', 'Prot', p.p, t.pct_proteina], ['mc', 'Carbos', p.c, t.pct_carbs], ['mg', 'Grasas', p.g, t.pct_grasas]].map(function (x) {
+    return '<span><i class="' + x[0] + '"></i>' + x[1] + ' <b class="num">' + x[2] + '%</b>' + (x[3] ? '<span class="dim"> / ' + x[3] + '%</span>' : '') + '</span>';
+  }).join('') + '</div>';
+  return h;
+}
+
+function dietToday() {
+  var D = S.diet, t = targets();
+  var h = '<div class="datenav"><button class="pmbtn" data-a="dietDate" data-v="-1" aria-label="Día anterior">‹</button><span>' + esc(dayLabel(D.date)) + '</span>' +
+    '<button class="pmbtn" data-a="dietDate" data-v="1" aria-label="Día siguiente"' + (D.date >= todayKey() ? ' disabled' : '') + '>›</button></div>';
+  if (!D.day || D.day.fecha !== D.date) return h + '<div class="loading"><span class="spinner"></span></div>';
+  var T = D.day.totals;
+  var kT = t.kcal || 0, pT = t.proteina_g || 0;
+  h += '<div class="card stack"><div class="between"><div><div class="big num">' + fmtK(T.kcal) + '<span class="muted" style="font-size:15px"> / ' + (kT ? fmtK(kT) : '–') + ' kcal</span></div>' +
+    (kT ? '<div class="small ' + (T.kcal > kT ? 'warn' : 'muted') + '">' + (T.kcal > kT ? 'Te pasaste ' + fmtK(T.kcal - kT) + ' kcal' : 'Quedan ' + fmtK(kT - T.kcal) + ' kcal') + '</div>' : '') + '</div>' +
+    '<div style="text-align:right"><div class="num" style="font-weight:600">' + fmtNum(T.p, 0) + (pT ? ' / ' + pT : '') + ' g</div><div class="xs muted">proteína</div></div></div>';
+  if (kT) h += '<div class="track"><span class="fill ' + (T.kcal > kT * 1.05 ? 'high' : 'ok') + '" style="width:' + Math.min(100, T.kcal / kT * 100) + '%"></span></div>';
+  if (pT) h += '<div class="xs muted">Proteína</div><div class="track"><span class="fill mp" style="width:' + Math.min(100, T.p / pT * 100) + '%"></span></div>';
+  h += macroBar(T, t) + '<div class="xs muted num">P ' + fmtNum(T.p, 0) + ' g · C ' + fmtNum(T.c, 0) + ' g · G ' + fmtNum(T.g, 0) + ' g</div></div>';
+
+  MEALS.forEach(function (tipo) {
+    var list = D.day.meals.filter(function (m) { return m.tipo === tipo; });
+    var k = list.reduce(function (a, m) { return a + m.kcal; }, 0);
+    h += '<div class="card stack meal"><div class="between"><span><b>' + tipo + '</b>' + (list.length ? ' <span class="small muted num">· ' + fmtK(k) + ' kcal</span>' : '') + '</span>' +
+      '<button class="addbtn" data-a="addMeal" data-v="' + tipo + '" aria-label="Agregar a ' + tipo + '">+</button></div>';
+    list.forEach(function (m) {
+      var c = S.confirm === 'delMeal:' + m.id;
+      h += '<div class="food-row"><div class="nm"><span>' + esc(m.descripcion) + '</span><span class="small muted num">' + (m.gramos ? fmtNum(m.gramos, 0) + ' g · ' : '') + fmtK(m.kcal) + ' kcal · P ' + fmtNum(m.p, 0) + ' · C ' + fmtNum(m.c, 0) + ' · G ' + fmtNum(m.g, 0) + '</span></div>' +
+        '<button class="x' + (c ? ' x-conf' : '') + '" data-a="delMeal" data-id="' + esc(m.id) + '" aria-label="Borrar">' + (c ? 'Borrar' : '×') + '</button></div>';
+    });
+    h += '</div>';
+  });
+  return h;
+}
+
+/* ---------- Hoja para registrar ---------- */
+function openAdd(tipo) {
+  S.diet.add = { tipo: tipo || guessMeal(), q: '', tab: 'foods', sel: null, kind: null, g: 100, raciones: 1, step: 10 };
+  S.sheet = 'food'; renderOverlay();
+}
+
+function foodItem(f) {
+  return '<button class="pick-item" data-a="selFood" data-id="' + esc(f.id) + '"><span class="nm"><span>' + esc(f.nombre) + '</span>' +
+    '<span class="sub">' + esc(f.marca ? f.marca + ' · ' : '') + f.kcal + ' kcal · P ' + fmtNum(f.p, 1) + ' /100 g</span></span><span class="meta">›</span></button>';
+}
+
+function foodList(q, catFirst) {
+  var D = S.diet, words = norm(q).split(/\s+/).filter(Boolean);
+  var match = D.boot.foods.filter(function (f) { var hay = norm(f.nombre + ' ' + f.marca + ' ' + CAT_LABEL[f.categoria]); return words.every(function (w) { return hay.indexOf(w) >= 0; }); });
+  var h = '';
+  if (!match.length) return '<div class="empty">No hay alimentos con ese nombre.</div>';
+  if (words.length) return match.map(foodItem).join('');
+  if (!catFirst && D.boot.frequent.length) {
+    h += '<div class="grp-title">Frecuentes</div>' + D.boot.frequent.map(foodById).filter(Boolean).map(foodItem).join('');
+  }
+  var order = catFirst ? [catFirst].concat(CAT_ORDER.filter(function (c) { return c !== catFirst; })) : CAT_ORDER;
+  order.forEach(function (c) {
+    var l = match.filter(function (f) { return f.categoria === c; });
+    if (l.length) h += '<div class="grp-title">' + CAT_LABEL[c] + '</div>' + l.map(foodItem).join('');
+  });
+  return h;
+}
+
+function recipeItem(r) {
+  return '<button class="pick-item" data-a="selRecipe" data-id="' + esc(r.id) + '"><span class="nm"><span>' + esc(r.nombre) + '</span>' +
+    '<span class="sub num">' + r.racion.kcal + ' kcal · P ' + fmtNum(r.racion.p, 0) + ' g por ración</span></span><span class="meta">›</span></button>';
+}
+
+function macroGrid(m) {
+  return '<div class="mgrid num"><div><b>' + fmtK(m.kcal) + '</b><span>kcal</span></div><div><b>' + fmtNum(m.p, 1) + '</b><span>prot</span></div><div><b>' + fmtNum(m.c, 1) + '</b><span>carbos</span></div><div><b>' + fmtNum(m.g, 1) + '</b><span>grasas</span></div></div>';
+}
+
+function foodSheet() {
+  var A = S.diet.add;
+  var h = '<div class="sheet" role="dialog" aria-label="Registrar comida" data-stop="1">';
+  h += '<div class="between"><h2>Registrar · ' + esc(dayLabel(S.diet.date)) + '</h2><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="chips">' + MEALS.map(function (t) { return '<button class="chip sm' + (A.tipo === t ? ' on' : '') + '" data-a="addTipo" data-v="' + t + '">' + t + '</button>'; }).join('') + '</div>';
+  if (A.sel && A.kind === 'food') {
+    var f = foodById(A.sel), m = macrosOf(f, A.g);
+    h += '<div class="sheet-body" style="gap:12px"><button class="btn-text" style="align-self:flex-start;padding:0" data-a="addBack">‹ Otro alimento</button>';
+    h += '<div><div style="font-weight:600;font-size:17px">' + esc(f.nombre) + '</div><div class="small muted">' + esc(f.marca ? f.marca + ' · ' : '') + f.kcal + ' kcal /100 g' + (f.fuente ? ' · ' + esc(f.fuente) : '') + '</div></div>';
+    h += '<div class="numbox"><div class="lbl">GRAMOS</div><button class="val" data-a="kpGrams">' + fmtNum(A.g, 1) + ' g</button>' +
+      '<div class="pm"><button data-a="gramStep" data-v="-1" aria-label="Menos gramos">−</button><button data-a="gramStep" data-v="1" aria-label="Más gramos">+</button></div></div>';
+    h += '<div class="row"><span class="steplbl">Salto</span><div class="chips">' + [5, 10, 25, 50, 100].map(function (v) {
+      return '<button class="chip' + (A.step === v ? ' on' : '') + '" data-a="gramSize" data-v="' + v + '">+' + v + '</button>'; }).join('') + '</div></div>';
+    if (f.porcion_g) h += '<div class="chips"><button class="chip sm" data-a="gramSet" data-v="' + f.porcion_g + '">1 porción (' + fmtNum(f.porcion_g, 1) + ' g)</button><button class="chip sm" data-a="gramSet" data-v="' + f.porcion_g * 2 + '">2 porciones</button></div>';
+    h += macroGrid(m);
+    h += '<button class="btn btn-primary btn-block" data-a="saveFood"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Registrar ' + fmtNum(A.g, 1) + ' g en ' + A.tipo) + '</button></div>';
+    return h + '</div>';
+  }
+  if (A.sel && A.kind === 'recipe') {
+    var r = recipeById(A.sel), k = A.raciones;
+    h += '<div class="sheet-body" style="gap:12px"><button class="btn-text" style="align-self:flex-start;padding:0" data-a="addBack">‹ Otra receta</button>';
+    h += '<div><div style="font-weight:600;font-size:17px">' + esc(r.nombre) + '</div><div class="small muted">Por ración: ' + r.racion.kcal + ' kcal · ' + r.racion.gramos + ' g</div></div>';
+    h += '<div class="row"><span class="steplbl">Raciones</span><div class="chips">' + [0.5, 1, 1.5, 2].map(function (v) {
+      return '<button class="chip' + (k === v ? ' on' : '') + '" data-a="addRac" data-v="' + v + '">' + fmtNum(v, 1) + '</button>'; }).join('') + '</div></div>';
+    h += macroGrid({ kcal: r.racion.kcal * k, p: r.racion.p * k, c: r.racion.c * k, g: r.racion.g * k });
+    h += '<button class="btn btn-primary btn-block" data-a="saveRecipeMeal"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Registrar en ' + A.tipo) + '</button></div>';
+    return h + '</div>';
+  }
+  h += '<div class="seg small-seg">' + [['foods', 'Alimentos'], ['recipes', 'Recetas'], ['manual', 'A mano']].map(function (x) {
+    return '<button class="' + (A.tab === x[0] ? 'on' : '') + '" data-a="addTab" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  if (A.tab === 'manual') {
+    var f2 = function (id, label, ph, mode) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="input"' + (mode ? ' inputmode="decimal"' : '') + ' placeholder="' + (ph || '') + '" autocomplete="off"></div>'; };
+    h += '<div class="sheet-body" style="gap:10px">' + f2('mn-desc', 'Qué comiste', 'ej. Menú del día: lentejas') +
+      '<div class="grid2">' + f2('mn-kcal', 'kcal *', '', 1) + f2('mn-g', 'Gramos', '', 1) + f2('mn-p', 'Proteína (g)', '', 1) + f2('mn-c', 'Carbos (g)', '', 1) + f2('mn-gr', 'Grasas (g)', '', 1) + '</div>' +
+      '<div class="small muted">Para comidas fuera de casa o sin etiqueta. Si no sabes un valor, déjalo vacío.</div>' +
+      '<button class="btn btn-primary btn-block" data-a="saveManual"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Registrar en ' + A.tipo) + '</button></div>';
+    return h + '</div>';
+  }
+  h += '<div class="search"><input id="food-q" class="input" type="search" placeholder="' + (A.tab === 'recipes' ? 'Buscar receta…' : 'Buscar alimento o marca…') + '" autocomplete="off" value="' + esc(A.q) + '" aria-label="Buscar"></div>';
+  h += '<div class="sheet-body" id="food-list">' + addList() + '</div>';
+  if (A.tab === 'foods') h += '<button class="btn btn-ghost" data-a="newFood">+ Crear alimento (con su etiqueta)</button>';
+  return h + '</div>';
+}
+
+function addList() {
+  var A = S.diet.add;
+  if (A.tab === 'recipes') {
+    var w = norm(A.q);
+    var l = S.diet.boot.recipes.filter(function (r) { return !w || norm(r.nombre).indexOf(w) >= 0; });
+    return l.length ? l.map(recipeItem).join('') : '<div class="empty">No hay recetas.</div>';
+  }
+  return foodList(A.q);
+}
+
+function newFoodSheet() {
+  var f = function (id, label, mode, ph) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="input"' + (mode ? ' inputmode="decimal"' : '') + ' placeholder="' + (ph || '') + '" autocomplete="off"></div>'; };
+  var h = '<div class="sheet" role="dialog" aria-label="Crear alimento" data-stop="1"><div class="sheet-body" style="gap:10px">';
+  h += '<div class="between"><h2>Crear alimento</h2><button class="btn-text" data-a="backFood">Volver</button></div>';
+  h += f('nf-nombre', 'Nombre *', '', 'ej. Skyr natural') + f('nf-marca', 'Marca', '', 'ej. Hacendado');
+  h += '<div class="field"><label for="nf-cat">Tipo</label><select id="nf-cat" class="input">' + CAT_ORDER.map(function (c) {
+    return '<option value="' + c + '"' + (S.diet.newCat === c ? ' selected' : '') + '>' + CAT_LABEL[c] + '</option>'; }).join('') + '</select></div>';
+  h += '<div class="small muted">Valores <b>por 100 g</b>, como en la etiqueta:</div>';
+  h += '<div class="grid2">' + f('nf-kcal', 'kcal *', 1) + f('nf-p', 'Proteína (g) *', 1) + f('nf-c', 'Hidratos (g) *', 1) + f('nf-g', 'Grasas (g) *', 1) + f('nf-por', 'Porción habitual (g)', 1) + '</div>';
+  h += '<button class="btn btn-primary btn-block" data-a="saveNewFood"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Crear') + '</button>';
+  return h + '</div></div>';
+}
+
+function addMealLines(lines, msg) {
+  S.busy = true; renderOverlay(); render();
+  lines.forEach(function (l) { l.id = uuid(); l.fecha = l.fecha || S.diet.date; });
+  return rpc('apiAddMeals', S.token, lines).then(function () {
+    S.busy = false; S.sheet = null; S.diet.hist = null; S.diet.boot.frequent = S.diet.boot.frequent || [];
+    lines.forEach(function (l) { if (l.alimento_id && S.diet.boot.frequent.indexOf(l.alimento_id) < 0) S.diet.boot.frequent.unshift(l.alimento_id); });
+    renderOverlay(); loadDay(); toast(msg || 'Registrado');
+  }).catch(function (e) { S.busy = false; renderOverlay(); render(); toast(e.message, true); });
+}
+
+/* ---------- Crear plato ---------- */
+var SLOT_DEF = [['proteina', 150], ['carbohidrato', 150], ['vegetal', 150], ['grasa', 10]];
+function newPlate() {
+  return { slots: SLOT_DEF.map(function (x) { return { cat: x[0], food: null, g: x[1] }; }), tipo: guessMeal(), raciones: 1, name: '' };
+}
+
+function plateTotals(P) {
+  var t = { kcal: 0, p: 0, c: 0, g: 0, gramos: 0 };
+  P.slots.forEach(function (sl) {
+    var f = sl.food ? foodById(sl.food) : null;
+    if (!f) return;
+    var m = macrosOf(f, sl.g);
+    t.kcal += m.kcal; t.p += m.p; t.c += m.c; t.g += m.g; t.gramos += Number(sl.g) || 0;
+  });
+  return t;
+}
+
+function dietPlate() {
+  var D = S.diet;
+  if (!D.plate) D.plate = newPlate();
+  var P = D.plate, t = targets();
+  var h = '<div class="small muted">Arma el plato por partes: elige un alimento en cada bloque y ajusta los gramos. Las kcal y los macros se calculan solos.</div>';
+  P.slots.forEach(function (sl, i) {
+    var f = sl.food ? foodById(sl.food) : null, m = f ? macrosOf(f, sl.g) : null;
+    h += '<div class="card stack slot slot-' + sl.cat + '"><div class="between"><span class="xs slot-lbl">' + CAT_LABEL[sl.cat].toUpperCase() + '</span>' +
+      '<button class="x" data-a="slotDel" data-i="' + i + '" aria-label="Quitar bloque">×</button></div>';
+    h += '<button class="slot-pick" data-a="slotPick" data-i="' + i + '">' + (f ? '<b>' + esc(f.nombre) + '</b>' + (f.marca ? ' <span class="small muted">' + esc(f.marca) + '</span>' : '') : '<span class="muted">Elegir alimento…</span>') + ' <span class="accent">›</span></button>';
+    if (f) {
+      h += '<div class="between"><div class="row"><button class="pmbtn" data-a="slotG" data-i="' + i + '" data-v="-1">−</button><button class="slot-g num" data-a="slotKp" data-i="' + i + '">' + fmtNum(sl.g, 1) + ' g</button>' +
+        '<button class="pmbtn" data-a="slotG" data-i="' + i + '" data-v="1">+</button></div><span class="small num muted">' + m.kcal + ' kcal · P ' + fmtNum(m.p, 0) + ' · C ' + fmtNum(m.c, 0) + ' · G ' + fmtNum(m.g, 0) + '</span></div>';
+    }
+    h += '</div>';
+  });
+  h += '<button class="btn btn-ghost" data-a="slotAdd">+ Añadir ingrediente</button>';
+  var T = plateTotals(P);
+  h += '<div class="card stack plate-total"><div class="between"><h2>Tu plato</h2><span class="small muted num">' + fmtNum(T.gramos, 0) + ' g</span></div>';
+  h += macroGrid(T) + macroBar(T, t);
+  if (t.kcal) h += '<div class="small muted">Es el ' + Math.round(T.kcal / t.kcal * 100) + '% de tus ' + fmtK(t.kcal) + ' kcal del día' + (t.proteina_g ? ' y el ' + Math.round(T.p / t.proteina_g * 100) + '% de la proteína' : '') + '.</div>';
+  h += '</div>';
+  var ok = P.slots.some(function (sl) { return sl.food; });
+  h += '<div class="chips">' + MEALS.map(function (x) { return '<button class="chip sm' + (P.tipo === x ? ' on' : '') + '" data-a="plateTipo" data-v="' + x + '">' + x + '</button>'; }).join('') + '</div>';
+  h += '<button class="btn btn-primary btn-block" data-a="plateLog"' + (ok && !S.busy ? '' : ' disabled') + '>Registrar en ' + P.tipo + ' (' + esc(dayLabel(S.diet.date)) + ')</button>';
+  h += '<div class="card stack"><div class="field"><label for="plate-name">Guardar como receta</label><input id="plate-name" class="input" maxlength="80" placeholder="Nombre de la receta" value="' + esc(P.name) + '" autocomplete="off"></div>' +
+    '<div class="row"><span class="steplbl" style="width:auto">Raciones que salen</span><button class="pmbtn" data-a="plateRac" data-v="-1">−</button><span class="num">' + P.raciones + '</span><button class="pmbtn" data-a="plateRac" data-v="1">+</button></div>' +
+    (P.raciones > 1 ? '<div class="xs muted">Los gramos de arriba son para toda la olla; cada ración será 1/' + P.raciones + '.</div>' : '') +
+    '<button class="btn" data-a="plateSave"' + (ok && !S.busy ? '' : ' disabled') + '>' + (P.recipeId ? 'Guardar cambios en la receta' : 'Guardar receta') + '</button>' +
+    '<button class="btn-text" data-a="plateReset">Empezar de cero</button></div>';
+  return h;
+}
+
+function slotSheet() {
+  var D = S.diet, sl = D.plate.slots[D.slot];
+  var h = '<div class="sheet" role="dialog" aria-label="Elegir alimento" data-stop="1">';
+  h += '<div class="between"><h2>' + CAT_LABEL[sl.cat] + '</h2><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="search"><input id="slot-q" class="input" type="search" placeholder="Buscar alimento…" autocomplete="off" value="' + esc(D.slotQ || '') + '"></div>';
+  h += '<div class="sheet-body" id="slot-list">' + foodList(D.slotQ || '', sl.cat === 'otro' ? null : sl.cat).replace(/data-a="selFood"/g, 'data-a="slotFood"') + '</div>';
+  return h + '</div>';
+}
+
+function plateLines(P) {
+  return P.slots.filter(function (sl) { return sl.food; }).map(function (sl) {
+    return { tipo: P.tipo, alimento_id: sl.food, gramos: Math.round((Number(sl.g) || 0) / (P.raciones || 1) * 10) / 10 };
+  });
+}
+
+function savePlateRecipe() {
+  var P = S.diet.plate;
+  var name = (document.getElementById('plate-name') || {}).value || P.name;
+  P.name = name;
+  if (!name || name.trim().length < 2) return toast('Ponle nombre a la receta.', true);
+  S.busy = true; render();
+  rpc('apiSaveRecipe', S.token, { id: P.recipeId || null, nombre: name.trim(), raciones: P.raciones,
+    items: P.slots.filter(function (sl) { return sl.food; }).map(function (sl) { return { alimento_id: sl.food, gramos: sl.g }; }) })
+    .then(function (r) {
+      S.diet.boot.recipes = r.recipes; P.recipeId = r.id; S.busy = false; render(); toast('Receta guardada');
+    }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
+}
+
+/* ---------- Recetas ---------- */
+function dietRecipes() {
+  var h = '<div class="small muted">Toca una receta para ver ingredientes y pasos y registrarla. Puedes crear las tuyas en "Crear plato" o en las pestañas Recetas y Receta_items del Sheet.</div>';
+  S.diet.boot.recipes.forEach(function (r) {
+    var p = pcts(r.racion);
+    h += '<button class="mod-card" data-a="openRecipe" data-id="' + esc(r.id) + '"><div style="min-width:0"><div class="t">' + esc(r.nombre) + '</div>' +
+      '<div class="small muted">' + esc(r.descripcion) + '</div><div class="small num" style="margin-top:4px">' + r.racion.kcal + ' kcal · P ' + fmtNum(r.racion.p, 0) + ' g <span class="dim">(' + p.p + '/' + p.c + '/' + p.g + ' %)</span>' +
+      (r.raciones > 1 ? ' · ' + r.raciones + ' raciones' : '') + '</div></div><span class="arrow">›</span></button>';
+  });
+  if (!S.diet.boot.recipes.length) h += '<div class="empty">No hay recetas.</div>';
+  return h;
+}
+
+function recipeSheet() {
+  var D = S.diet, r = recipeById(D.recipeId), k = D.raciones || 1, t = targets();
+  var h = '<div class="sheet" role="dialog" aria-label="Receta" data-stop="1"><div class="sheet-body" style="gap:12px">';
+  h += '<div class="between"><h2>' + esc(r.nombre) + '</h2><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  if (r.descripcion) h += '<div class="small muted">' + esc(r.descripcion) + '</div>';
+  h += '<div class="xs muted">POR RACIÓN (' + r.racion.gramos + ' g)</div>' + macroGrid(r.racion) + macroBar(r.racion, t);
+  h += '<div><div class="xs muted" style="margin-bottom:4px">INGREDIENTES' + (r.raciones > 1 ? ' · PARA ' + r.raciones + ' RACIONES' : '') + '</div>' + r.items.map(function (i) {
+    return '<div class="between small list-row"><span>' + esc(i.nombre) + '</span><span class="num muted">' + fmtNum(i.gramos, 1) + ' g · ' + i.m.kcal + ' kcal</span></div>';
+  }).join('') + '</div>';
+  if (r.pasos) h += '<div><div class="xs muted" style="margin-bottom:4px">PASOS</div><div class="pasos">' + esc(r.pasos) + '</div></div>';
+  h += '<div class="row"><span class="steplbl">Raciones</span><div class="chips">' + [0.5, 1, 1.5, 2].map(function (v) {
+    return '<button class="chip' + (k === v ? ' on' : '') + '" data-a="recRac" data-v="' + v + '">' + fmtNum(v, 1) + '</button>'; }).join('') + '</div></div>';
+  var tipo = D.tipo || guessMeal();
+  h += '<div class="chips">' + MEALS.map(function (x) { return '<button class="chip sm' + (tipo === x ? ' on' : '') + '" data-a="recTipo" data-v="' + x + '">' + x + '</button>'; }).join('') + '</div>';
+  h += '<button class="btn btn-primary btn-block" data-a="recLog"' + (S.busy ? ' disabled' : '') + '>' + (S.busy ? '<span class="spinner"></span>' : 'Registrar ' + fmtNum(k, 1) + (k === 1 ? ' ración' : ' raciones') + ' · ' + Math.round(r.racion.kcal * k) + ' kcal') + '</button>';
+  h += '<button class="btn btn-ghost" data-a="recEdit">Abrir en Crear plato (para cambiarla)</button>';
+  return h + '</div></div>';
+}
+
+/** Carga una receta en el creador de platos (gramos totales, sus raciones). */
+function recipeToPlate(r) {
+  S.diet.plate = { slots: r.items.map(function (i) { return { cat: i.categoria === 'fruta' || i.categoria === 'lacteo' ? 'otro' : i.categoria, food: i.alimento_id, g: i.gramos }; }),
+    tipo: guessMeal(), raciones: r.raciones, name: r.nombre, recipeId: r.id };
+}
+
+/* ---------- Progreso de la dieta ---------- */
+function loadDietHist() {
+  var D = S.diet;
+  if (D.histLoading || (D.hist && D.hist.n === D.histDays)) return;
+  D.histLoading = true;
+  rpc('apiDietHistory', S.token, D.histDays).then(function (r) { r.n = D.histDays; D.hist = r; D.histLoading = false; render(); })
+    .catch(function (e) { D.histLoading = false; D.histErr = true; render(); toast(e.message, true); });
+}
+
+function dietProgress() {
+  var D = S.diet;
+  var h = '<div class="chips">' + [[7, '7 días'], [14, '14 días'], [30, '30 días'], [90, '90 días']].map(function (r) {
+    return '<button class="chip' + (D.histDays === r[0] ? ' on' : '') + '" data-a="dietHistDays" data-v="' + r[0] + '">' + r[1] + '</button>'; }).join('') + '</div>';
+  if (!D.hist || D.hist.n !== D.histDays) {
+    if (D.histErr) return h + '<div class="empty">No se pudo cargar. <button class="btn-text" data-a="retryLoad">Reintentar</button></div>';
+    setTimeout(loadDietHist, 0); return h + '<div class="loading"><span class="spinner"></span></div>'; }
+  var t = D.hist.targets || {}, days = D.hist.days, logged = days.filter(function (x) { return x.n > 0; });
+  if (!logged.length) return h + '<div class="empty">No hay comidas registradas en este periodo.</div>';
+  var avg = function (k) { return logged.reduce(function (a, x) { return a + x[k]; }, 0) / logged.length; };
+  var mAvg = { kcal: avg('kcal'), p: avg('p'), c: avg('c'), g: avg('g') };
+  var inTarget = t.kcal ? logged.filter(function (x) { return x.kcal <= t.kcal * 1.05; }).length : null;
+  var protOk = t.proteina_g ? logged.filter(function (x) { return x.p >= t.proteina_g * 0.95; }).length : null;
+  var tile = function (v, l) { return '<div class="tile"><div class="v num">' + v + '</div><div class="small muted">' + l + '</div></div>'; };
+  h += '<div class="grid2">' + tile(fmtK(mAvg.kcal), 'kcal/día de media') + tile(fmtNum(mAvg.p, 0) + ' g', 'proteína/día de media') +
+    (inTarget !== null ? tile(inTarget + '/' + logged.length, 'días dentro de kcal') : '') + (protOk !== null ? tile(protOk + '/' + logged.length, 'días con proteína ok') : '') + '</div>';
+  h += '<div class="card stack"><div class="between"><h2>Calorías por día</h2><span class="xs muted">línea = objetivo</span></div>' +
+    simpleChart(days.map(function (x) { return { label: x.fecha.slice(8) + '/' + x.fecha.slice(5, 7), v: x.kcal }; }), { bars: true, target: t.kcal }) + '</div>';
+  h += '<div class="card stack"><h2>Proteína por día (g)</h2>' +
+    simpleChart(days.map(function (x) { return { label: x.fecha.slice(8) + '/' + x.fecha.slice(5, 7), v: x.p }; }), { bars: true, target: t.proteina_g }) + '</div>';
+  h += '<div class="card stack"><div class="between"><h2>Reparto medio</h2><span class="xs muted">% de kcal</span></div>' + macroBar(mAvg, t) + '</div>';
+  h += '<div class="card"><table class="dtable num"><thead><tr><th>Día</th><th>kcal</th><th>Prot</th><th>%P</th><th>%C</th><th>%G</th></tr></thead><tbody>' +
+    logged.slice().reverse().map(function (x) {
+      var kc = t.kcal && x.kcal > t.kcal * 1.05 ? ' class="warn"' : '', pc = t.proteina_g && x.p >= t.proteina_g * 0.95 ? ' class="accent"' : '';
+      return '<tr data-a="dietGo" data-v="' + x.fecha + '"><td>' + esc(dayLabel(x.fecha).replace(/^(Hoy|Ayer) · /, '$1 ')) + '</td><td' + kc + '>' + fmtK(x.kcal) + '</td><td' + pc + '>' + fmtNum(x.p, 0) + '</td><td>' + x.pct_p + '</td><td>' + x.pct_c + '</td><td>' + x.pct_g + '</td></tr>';
+    }).join('') + '</tbody></table><div class="xs muted" style="margin-top:8px">Toca un día para ver sus comidas. % de kcal calculado con 4/4/9 kcal por gramo.</div></div>';
+  return h;
+}
+
 function render() {
   var app = document.getElementById('app');
   var html;
@@ -1054,11 +2043,14 @@ function render() {
   else if (S.view === 'login') html = viewLogin();
   else if (S.view === 'profile') html = viewProfile();
   else if (S.view === 'progress') html = viewProgress();
+  else if (S.view === 'diet') html = viewDiet();
+  else if (S.view === 'routine' && S.rEdit) html = viewRoutine();
   else if (S.view === 'session' && S.session) html = viewSession();
   else html = viewHome();
   // Conserva lo que se está escribiendo en formularios al re-dibujar.
   var keep = {};
-  app.querySelectorAll('input').forEach(function (i) { if (i.id) keep[i.id] = i.value; });
+  // (los campos que ya se guardan en el estado al escribir no hace falta conservarlos)
+  app.querySelectorAll('input').forEach(function (i) { if (i.id && !/^(ri-obj-|re-tipo|plate-name)/.test(i.id)) keep[i.id] = i.value; });
   app.innerHTML = html;
   Object.keys(keep).forEach(function (id) { var i = document.getElementById(id); if (i) i.value = keep[id]; });
   renderOverlay();
@@ -1072,16 +2064,21 @@ function renderOverlay() {
   if (S.kp) h = keypadSheet();
   else if (S.sheet === 'picker') h = pickerSheet();
   else if (S.sheet === 'create') h = createSheet();
+  else if (S.sheet === 'food' && S.diet.add) h = foodSheet();
+  else if (S.sheet === 'newFood') h = newFoodSheet();
+  else if (S.sheet === 'slot') h = slotSheet();
+  else if (S.sheet === 'recipe' && S.diet.recipeId) h = recipeSheet();
+  else if (S.sheet === 'body') h = bodySheet();
   if (!h) { o.innerHTML = ''; return; }
-  var prevQ = document.getElementById('pick-q');
-  var focusQ = prevQ && document.activeElement === prevQ;
+  var prevQ = document.getElementById('pick-q') || document.getElementById('food-q') || document.getElementById('slot-q');
+  var focusQ = prevQ && document.activeElement === prevQ ? prevQ.id : null;
   var keep = {};
   o.querySelectorAll('input,select').forEach(function (i) { if (i.id) keep[i.id] = i.value; });
   o.innerHTML = '<div class="backdrop" data-a="closeSheet">' + h + '</div>';
-  Object.keys(keep).forEach(function (id) { var i = document.getElementById(id); if (i && id !== 'pick-q') i.value = keep[id]; });
+  Object.keys(keep).forEach(function (id) { var i = document.getElementById(id); if (i && !/-q$/.test(id)) i.value = keep[id]; });
   var gsel = document.getElementById('cx-grupo'), gw = document.getElementById('cx-grupo-new-wrap');
   if (gsel && gw) gw.style.display = gsel.value === '__new' ? 'flex' : 'none';
-  if (focusQ) { var q = document.getElementById('pick-q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  if (focusQ) { var q = document.getElementById(focusQ); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
 }
 
 function keypadSheet() {
@@ -1108,10 +2105,20 @@ function tagCat(t) {
   return 'Otras';
 }
 
+/** Modalidad del selector: la de la sesión o la de la rutina que se edita. */
+function pickMod() { return S.pick.mode === 'routine' && S.rEdit ? S.rEdit.modalidad_id : (S.session ? S.session.modalidad_id : 'gym'); }
+function inPickTarget(id) {
+  if (S.pick.mode === 'routine' && S.rEdit) return S.rEdit.items.some(function (i) { return i.exercise_id === id; });
+  return S.sessionEx.indexOf(id) >= 0;
+}
+
 function pickBase() {
   var words = norm(S.pick.q).split(/\s+/).filter(Boolean);
+  var rut = S.pick.rut ? routineById(S.pick.rut) : null;
+  var inRut = {};
+  if (rut) rut.items.forEach(function (i) { inRut[i.exercise_id] = true; });
   return S.exercises.filter(function (e) {
-    if (e.modalidad_id !== S.session.modalidad_id) return false;
+    if (rut ? !inRut[e.id] : e.modalidad_id !== pickMod()) return false;
     var hay = norm(e.nombre + ' ' + e.grupo + ' ' + (e.tags || []).join(' '));
     return words.every(function (w) { return hay.indexOf(w) >= 0; });
   });
@@ -1155,7 +2162,16 @@ function pickerFilters() {
     return '<button class="chip sm on" data-a="pickTag" data-v="' + esc(t) + '" aria-pressed="true">' + esc(t) + ' ×</button>';
   }).join('');
   var muscle = cats.filter(function (c) { return c.name === 'Músculo'; })[0];
-  var h = '<div class="chips quick"><button class="chip sm more' + (S.pick.more ? ' open' : '') + '" data-a="pickMore" aria-expanded="' + !!S.pick.more + '">Filtros' +
+  var h = '';
+  // Etiquetas de rutina ("Día 2 · Lower A"): la del día viene marcada.
+  var ruts = S.pick.mode === 'routine' ? [] : S.routines.filter(function (r) { return r.modalidad_id === pickMod(); });
+  if (ruts.length) {
+    h += '<div class="chips quick rut-row"><button class="chip sm' + (!S.pick.rut ? ' on' : '') + '" data-a="pickRut" data-v="">Todos</button>' + ruts.map(function (r) {
+      var on = S.pick.rut === r.id;
+      return '<button class="chip sm rut' + (on ? ' on' : '') + '" data-a="pickRut" data-v="' + esc(r.id) + '" aria-pressed="' + on + '">' + esc(r.nombre) + (r.id === S.nextRoutine ? ' ★' : '') + '</button>';
+    }).join('') + '</div>';
+  }
+  h += '<div class="chips quick"><button class="chip sm more' + (S.pick.more ? ' open' : '') + '" data-a="pickMore" aria-expanded="' + !!S.pick.more + '">Filtros' +
     (nOther ? ' (' + nOther + ')' : '') + ' ' + (S.pick.more ? '▴' : '▾') + '</button>' + (S.pick.more ? '' : chosen) + (muscle ? chipsOf(muscle) : '') + '</div>';
   if (S.pick.more) {
     h += '<div class="fpanel">';
@@ -1170,11 +2186,11 @@ function pickerFilters() {
 }
 
 function pickItem(e) {
-  var inS = S.sessionEx.indexOf(e.id) >= 0;
+  var inS = inPickTarget(e.id);
   var sub = (e.tags || []).filter(function (t) { return tagCat(t) !== 'Músculo'; }).join(' · ');
   return '<button class="pick-item" data-a="pickEx" data-id="' + esc(e.id) + '"><span class="nm"><span>' + esc(e.nombre) + '</span>' +
     (sub ? '<span class="sub">' + esc(sub) + '</span>' : '') + '</span><span class="meta">' +
-    (inS ? '<span class="accent">en la sesión</span>' : esc(e.objetivo || '')) + '</span></button>';
+    (inS ? '<span class="accent">' + (S.pick.mode === 'routine' ? '✓ en la rutina' : 'en la sesión') + '</span>' : esc(e.objetivo || '')) + '</span></button>';
 }
 
 function pickerList() {
@@ -1183,6 +2199,15 @@ function pickerList() {
   var byName = function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); };
   var h = '';
   var filtering = S.pick.q.trim() || S.pick.tags.length;
+  var rut = S.pick.rut ? routineById(S.pick.rut) : null;
+  if (rut) {
+    // En el orden de la rutina.
+    var ids = rut.items.map(function (i) { return i.exercise_id; });
+    list.sort(function (a, b) { return ids.indexOf(a.id) - ids.indexOf(b.id); });
+    h += '<div class="grp-title">' + esc(rut.nombre) + '</div>';
+    list.forEach(function (e) { h += pickItem(e); });
+    return h;
+  }
   if (filtering) {
     h += '<div class="grp-title">' + list.length + (list.length === 1 ? ' ejercicio' : ' ejercicios') + '</div>';
     list.sort(byName).forEach(function (e) { h += pickItem(e); });
@@ -1205,9 +2230,10 @@ function pickerList() {
 }
 
 function pickerSheet() {
-  var m = modById(S.session.modalidad_id);
+  var m = modById(pickMod()), rmode = S.pick.mode === 'routine';
   var h = '<div class="sheet" role="dialog" aria-label="Agregar ejercicio" data-stop="1">';
-  h += '<div class="between"><div><h2>Agregar ejercicio</h2><div class="small muted">' + esc(m ? m.nombre : '') + '</div></div><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="between"><div><h2>' + (rmode ? 'Ejercicios de la rutina' : 'Agregar ejercicio') + '</h2><div class="small muted">' + esc(m ? m.nombre : '') +
+    (rmode ? ' · toca para agregar o quitar' : '') + '</div></div><button class="btn-text" data-a="closeSheet">' + (rmode ? 'Listo (' + S.rEdit.items.length + ')' : 'Cerrar') + '</button></div>';
   h += '<div class="search"><input id="pick-q" class="input" type="search" placeholder="Buscar: nombre, músculo, material…" autocomplete="off" value="' + esc(S.pick.q) + '" aria-label="Buscar ejercicio">' +
     (S.pick.tags.length || S.pick.q ? '<button class="btn-text" data-a="pickClear">Limpiar</button>' : '') + '</div>';
   h += '<div class="filters" id="pick-filters">' + pickerFilters() + '</div>';
@@ -1218,8 +2244,8 @@ function pickerSheet() {
 
 function createSheet() {
   var groups = [];
-  S.exercises.forEach(function (e) { if (e.modalidad_id === S.session.modalidad_id && groups.indexOf(e.grupo) < 0) groups.push(e.grupo); });
-  var mod = modById(S.session.modalidad_id);
+  S.exercises.forEach(function (e) { if (e.modalidad_id === pickMod() && groups.indexOf(e.grupo) < 0) groups.push(e.grupo); });
+  var mod = modById(pickMod());
   var defMetric = mod ? mod.metrica_default : 'peso_reps';
   var h = '<div class="sheet" role="dialog" aria-label="Crear ejercicio" data-stop="1"><div class="sheet-body" style="gap:12px">';
   h += '<div class="between"><h2>Crear ejercicio</h2><button class="btn-text" data-a="backPicker">Volver</button></div>';
@@ -1244,6 +2270,15 @@ function createSheet() {
   return h + '</div></div>';
 }
 
+function addToRoutine(id) {
+  var R = S.rEdit, ex = exById(id);
+  var i = R.items.map(function (x) { return x.exercise_id; }).indexOf(id);
+  if (i >= 0) { R.items.splice(i, 1); return false; }
+  var t = ex && ex.objetivo ? ex.objetivo.match(/^(\d+)\s*[×x]\s*(.+)$/) : null;
+  R.items.push({ exercise_id: id, series: t ? Number(t[1]) : 3, objetivo: t ? t[2].trim() : '' });
+  return true;
+}
+
 function norm(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 }
@@ -1266,12 +2301,179 @@ window.addEventListener('online', function () { flush(); });
 var actions = {
   nav: function (d) {
     S.confirm = null;
-    if (d.v === 'diet') return toast('Próximamente');
-    if (d.v === 'profile') S.view = 'profile';
+    if (d.v === 'diet') { S.view = 'diet'; S.diet.date = S.diet.date || todayKey(); }
+    else if (d.v === 'profile') S.view = 'profile';
     else if (d.v === 'progress') { S.view = 'progress'; S.prog.ex = null; S.prog.tip = null; S.prog.data = null; }
-    else S.view = S.session ? 'session' : 'home';
+    else { S.view = S.session ? 'session' : 'home'; S.rEdit = null; }
     render(); window.scrollTo(0, 0);
   },
+  /* Inicio */
+  homeTab: function (d) { S.homeTab = d.v; if (d.v === 'week') S.week.data = null; render(); },
+  startRut: function (d) {
+    if (S.session && S.confirm !== 'rut:' + d.id) { S.confirm = 'rut:' + d.id; return render(); }
+    var r = routineById(d.id);
+    startSession(r ? r.modalidad_id : 'gym', d.id);
+  },
+  retryLoad: function () { S.hist.err = S.week.err = S.body.err = S.diet.histErr = false; render(); },
+  histDays: function (d) { S.hist.days = Number(d.v); S.hist.sess = null; render(); },
+  histSess: function (d) { S.hist.sess = S.hist.sess === d.id ? null : d.id; render(); },
+  /* Rutinas */
+  newRoutine: function () { openRoutineEditor(null); },
+  editRoutine: function (d) { openRoutineEditor(routineById(d.id)); },
+  closeRoutine: function () { S.rEdit = null; S.view = 'home'; S.homeTab = 'routines'; render(); },
+  rOrden: function (d) { S.rEdit.orden = Math.max(1, Math.min(14, S.rEdit.orden + Number(d.v))); render(); },
+  rTipo: function (d) { S.rEdit.tipo = d.v; var i = document.getElementById('re-tipo'); if (i) i.value = d.v; render(); },
+  rMod: function (d) {
+    if (S.rEdit.modalidad_id === d.v) return;
+    S.rEdit.modalidad_id = d.v;
+    S.rEdit.items = S.rEdit.items.filter(function (i) { var e = exById(i.exercise_id); return e && e.modalidad_id === d.v; });
+    render();
+  },
+  rDow: function (d) { S.rEdit.dia_semana = Number(d.v) || null; render(); },
+  rMove: function (d) {
+    var it = S.rEdit.items, i = Number(d.i), j = i + Number(d.v);
+    if (j < 0 || j >= it.length) return;
+    var tmp = it[i]; it[i] = it[j]; it[j] = tmp; render();
+  },
+  rDel: function (d) { S.rEdit.items.splice(Number(d.i), 1); render(); },
+  rSeries: function (d) { var it = S.rEdit.items[Number(d.i)]; it.series = Math.max(1, Math.min(20, it.series + Number(d.v))); render(); },
+  rAdd: function () { S.sheet = 'picker'; S.pick = { q: '', tags: [], rut: null, mode: 'routine' }; renderOverlay(); },
+  rSave: function () { saveRoutine(); },
+  rRemove: function () {
+    if (S.confirm !== 'delRut') { S.confirm = 'delRut'; return render(); }
+    deleteRoutine();
+  },
+  /* Sesión */
+  rmEx: function (d) {
+    if (setsOf(d.id).length && S.confirm !== 'rmEx:' + d.id) { S.confirm = 'rmEx:' + d.id; return render(); }
+    removeExercise(d.id, false);
+  },
+  swapEx: function (d) {
+    if (setsOf(d.id).length && S.confirm !== 'swapEx:' + d.id) { S.confirm = 'swapEx:' + d.id; return render(); }
+    removeExercise(d.id, true);
+  },
+  cancelSess: function () {
+    if (S.confirm !== 'cancelSess') { S.confirm = 'cancelSess'; return render(); }
+    cancelSession();
+  },
+  pickRut: function (d) { S.pick.rut = d.v || null; renderOverlay(); },
+  /* Progreso */
+  progTab: function (d) { S.prog.tab = d.v; if (d.v === 'body') S.body.data = null; render(); },
+  progSex: function (d) {
+    S.prog.sex = d.v;
+    if (S.user.sexo !== d.v) {
+      S.user.sexo = d.v; store.set('pf_user', S.user);
+      rpc('apiSetProfile', S.token, { sexo: d.v }).catch(function (e) { toast(e.message, true); });
+    }
+    render();
+  },
+  bodyForm: function () { S.sheet = 'body'; renderOverlay(); },
+  saveBody: function () { saveBody(); },
+  delBody: function (d) {
+    if (S.confirm !== 'delBody:' + d.id) { S.confirm = 'delBody:' + d.id; return render(); }
+    S.confirm = null;
+    rpc('apiDeleteBody', S.token, d.id).then(function (r) { S.body.data = r; render(); toast('Medición borrada'); }).catch(function (e) { toast(e.message, true); });
+  },
+  saveTargets: function () {
+    var v = function (id) { var el = document.getElementById(id); return el ? el.value.replace(',', '.').trim() : ''; };
+    var data = { kcal_objetivo: v('pf-kcal'), proteina_objetivo_g: v('pf-prot'), pct_proteina: v('pf-pp'), pct_carbs: v('pf-pc'), pct_grasas: v('pf-pg'), peso_objetivo_kg: v('pf-peso') };
+    S.busy = true; render();
+    rpc('apiSetProfile', S.token, data).then(function (u) {
+      S.user = u; store.set('pf_user', u); S.busy = false;
+      if (S.diet.boot) S.diet.boot.targets = u.targets;
+      S.diet.hist = null; render(); toast('Objetivos guardados');
+    }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
+  },
+  /* Dieta */
+  dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; render(); },
+  dietTab: function (d) { S.diet.tab = d.v; render(); window.scrollTo(0, 0); },
+  dietDate: function (d) { var n = shiftDay(S.diet.date, Number(d.v)); if (n > todayKey()) return; S.diet.date = n; render(); },
+  dietGo: function (d) { S.diet.date = d.v; S.diet.tab = 'today'; render(); window.scrollTo(0, 0); },
+  dietHistDays: function (d) { S.diet.histDays = Number(d.v); render(); },
+  addMeal: function (d) { openAdd(d.v); },
+  addTipo: function (d) { S.diet.add.tipo = d.v; renderOverlay(); },
+  addTab: function (d) { S.diet.add.tab = d.v; S.diet.add.q = ''; renderOverlay(); },
+  addBack: function () { S.diet.add.sel = null; S.diet.add.kind = null; renderOverlay(); },
+  selFood: function (d) { var f = foodById(d.id), A = S.diet.add; A.sel = d.id; A.kind = 'food'; A.g = f && f.porcion_g ? f.porcion_g : 100; renderOverlay(); },
+  selRecipe: function (d) { var A = S.diet.add; A.sel = d.id; A.kind = 'recipe'; A.raciones = 1; renderOverlay(); },
+  gramStep: function (d) { var A = S.diet.add; A.g = Math.max(1, Math.round((Number(A.g) + Number(d.v) * A.step) * 10) / 10); renderOverlay(); },
+  gramSize: function (d) { S.diet.add.step = Number(d.v); renderOverlay(); },
+  gramSet: function (d) { S.diet.add.g = Number(d.v); renderOverlay(); },
+  kpGrams: function () {
+    openKeypad({ title: 'Gramos', mode: 'dec', dec: 1, suffix: 'g', placeholder: fmtNum(S.diet.add.g, 1),
+      onOk: function (v) { if (v > 0) S.diet.add.g = v; S.sheet = 'food'; renderOverlay(); } });
+  },
+  addRac: function (d) { S.diet.add.raciones = Number(d.v); renderOverlay(); },
+  saveFood: function () { var A = S.diet.add; addMealLines([{ tipo: A.tipo, alimento_id: A.sel, gramos: A.g }], 'Registrado en ' + A.tipo); },
+  saveRecipeMeal: function () { var A = S.diet.add; addMealLines([{ tipo: A.tipo, receta_id: A.sel, raciones: A.raciones }], 'Registrado en ' + A.tipo); },
+  saveManual: function () {
+    var v = function (id) { var el = document.getElementById(id); return el ? el.value.replace(',', '.').trim() : ''; };
+    var desc = v('mn-desc');
+    if (desc.length < 2) return toast('Escribe qué comiste.', true);
+    if (!v('mn-kcal')) return toast('Indica las kcal.', true);
+    addMealLines([{ tipo: S.diet.add.tipo, descripcion: desc, kcal: v('mn-kcal'), gramos: v('mn-g'), p: v('mn-p'), c: v('mn-c'), g: v('mn-gr') }], 'Registrado en ' + S.diet.add.tipo);
+  },
+  newFood: function () { S.sheet = 'newFood'; renderOverlay(); var n = document.getElementById('nf-nombre'); if (n) { n.value = S.diet.add ? S.diet.add.q : ''; n.focus(); } },
+  backFood: function () { S.sheet = S.diet.slot !== null && S.diet.slotNew ? 'slot' : 'food'; renderOverlay(); },
+  saveNewFood: function () {
+    var v = function (id) { var el = document.getElementById(id); return el ? el.value.replace(',', '.').trim() : ''; };
+    var data = { nombre: v('nf-nombre'), marca: v('nf-marca'), categoria: v('nf-cat'), kcal: v('nf-kcal'), p: v('nf-p'), c: v('nf-c'), g: v('nf-g'), porcion_g: v('nf-por') };
+    if (data.nombre.length < 2) return toast('Escribe el nombre.', true);
+    if (!data.kcal || data.p === '' || data.c === '' || data.g === '') return toast('Completa kcal, proteína, hidratos y grasas por 100 g.', true);
+    S.busy = true; renderOverlay();
+    rpc('apiAddFood', S.token, data).then(function (r) {
+      S.busy = false;
+      if (!foodById(r.food.id)) S.diet.boot.foods.push(r.food);
+      S.diet.boot.foods.sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
+      if (!S.diet.add) openAdd();
+      S.sheet = 'food'; S.diet.add.sel = r.food.id; S.diet.add.kind = 'food'; S.diet.add.g = r.food.porcion_g || 100;
+      renderOverlay(); toast(r.existed ? 'Ya existía: lo usé' : 'Alimento creado');
+    }).catch(function (e) { S.busy = false; renderOverlay(); toast(e.message, true); });
+  },
+  delMeal: function (d) {
+    if (S.confirm !== 'delMeal:' + d.id) { S.confirm = 'delMeal:' + d.id; return render(); }
+    S.confirm = null;
+    var D = S.diet, m = D.day.meals.filter(function (x) { return x.id === d.id; })[0];
+    D.day.meals = D.day.meals.filter(function (x) { return x.id !== d.id; });
+    render();
+    rpc('apiDeleteMeal', S.token, d.id).then(function () { D.hist = null; loadDay(); toast('Borrado'); })
+      .catch(function (e) { if (m) D.day.meals.push(m); render(); toast(e.message, true); });
+  },
+  slotPick: function (d) { S.diet.slot = Number(d.i); S.diet.slotQ = ''; S.sheet = 'slot'; renderOverlay(); },
+  slotFood: function (d) {
+    var D = S.diet, sl = D.plate.slots[D.slot], f = foodById(d.id);
+    sl.food = d.id;
+    if (f && f.porcion_g && sl.cat !== 'grasa') sl.g = f.porcion_g;
+    if (f && sl.cat === 'grasa' && f.porcion_g) sl.g = f.porcion_g;
+    S.sheet = null; renderOverlay(); render();
+  },
+  slotG: function (d) {
+    var sl = S.diet.plate.slots[Number(d.i)], step = sl.cat === 'grasa' ? 2.5 : 10;
+    sl.g = Math.max(0, Math.round((Number(sl.g) + Number(d.v) * step) * 10) / 10); render();
+  },
+  slotKp: function (d) {
+    var sl = S.diet.plate.slots[Number(d.i)];
+    openKeypad({ title: 'Gramos', mode: 'dec', dec: 1, suffix: 'g', placeholder: fmtNum(sl.g, 1), onOk: function (v) { sl.g = Math.max(0, v); render(); } });
+  },
+  slotDel: function (d) { S.diet.plate.slots.splice(Number(d.i), 1); render(); },
+  slotAdd: function () { S.diet.plate.slots.push({ cat: 'otro', food: null, g: 100 }); S.diet.slot = S.diet.plate.slots.length - 1; S.diet.slotQ = ''; S.sheet = 'slot'; render(); },
+  plateTipo: function (d) { S.diet.plate.tipo = d.v; render(); },
+  plateRac: function (d) { var P = S.diet.plate; P.raciones = Math.max(1, Math.min(20, P.raciones + Number(d.v))); render(); },
+  plateLog: function () {
+    var P = S.diet.plate, lines = plateLines(P);
+    if (!lines.length) return;
+    addMealLines(lines, 'Plato registrado en ' + P.tipo).then(function () { S.diet.tab = 'today'; render(); window.scrollTo(0, 0); });
+  },
+  plateSave: function () { savePlateRecipe(); },
+  plateReset: function () { S.diet.plate = newPlate(); render(); },
+  openRecipe: function (d) { S.diet.recipeId = d.id; S.diet.raciones = 1; S.diet.tipo = null; S.sheet = 'recipe'; renderOverlay(); },
+  recRac: function (d) { S.diet.raciones = Number(d.v); renderOverlay(); },
+  recTipo: function (d) { S.diet.tipo = d.v; renderOverlay(); },
+  recLog: function () {
+    var D = S.diet, tipo = D.tipo || guessMeal();
+    addMealLines([{ tipo: tipo, receta_id: D.recipeId, raciones: D.raciones || 1 }], 'Registrado en ' + tipo);
+  },
+  recEdit: function () { recipeToPlate(recipeById(S.diet.recipeId)); S.sheet = null; S.diet.tab = 'plate'; renderOverlay(); render(); window.scrollTo(0, 0); },
   pickUser: function (d) {
     var u = S.login.users.filter(function (x) { return x.id === d.id; })[0];
     openKeypad({
@@ -1301,10 +2503,15 @@ var actions = {
     startSession(d.id);
   },
   selEx: function (d) { selectExercise(d.id); },
-  openPicker: function () { S.sheet = 'picker'; S.pick = { q: '', tags: [] }; renderOverlay(); },
+  openPicker: function () { S.sheet = 'picker'; S.pick = defaultPick(); renderOverlay(); },
   closeSheet: function (d, el, ev) {
-    if (S.kp) { if (S.busy) return; S.kp = null; }
-    else S.sheet = null;
+    if (S.busy) return;
+    if (S.kp) S.kp = null;
+    else {
+      var wasRoutine = S.sheet === 'picker' && S.pick.mode === 'routine';
+      S.sheet = null;
+      if (wasRoutine) render();
+    }
     renderOverlay();
   },
   pickTag: function (d) {
@@ -1312,14 +2519,21 @@ var actions = {
     if (i >= 0) S.pick.tags.splice(i, 1); else S.pick.tags.push(d.v);
     renderOverlay();
   },
-  pickClear: function () { S.pick = { q: '', tags: [], more: S.pick.more }; renderOverlay(); },
+  pickClear: function () { S.pick = { q: '', tags: [], more: S.pick.more, rut: null, mode: S.pick.mode }; renderOverlay(); },
   pickMore: function () { S.pick.more = !S.pick.more; renderOverlay(); },
   cxTag: function (d) {
     var i = S.newTags.indexOf(d.v);
     if (i >= 0) S.newTags.splice(i, 1); else S.newTags.push(d.v);
     renderOverlay();
   },
-  pickEx: function (d) { S.sheet = null; renderOverlay(); selectExercise(d.id); window.scrollTo(0, 0); },
+  pickEx: function (d) {
+    if (S.pick.mode === 'routine') {
+      var added = addToRoutine(d.id); renderOverlay();
+      toast(added ? 'Agregado a la rutina' : 'Quitado de la rutina');
+      return;
+    }
+    S.sheet = null; renderOverlay(); selectExercise(d.id); window.scrollTo(0, 0);
+  },
   newEx: function () { S.sheet = 'create'; S.newTags = S.pick.tags.slice(); renderOverlay(); var n = document.getElementById('cx-nombre'); if (n) n.focus(); },
   backPicker: function () { S.sheet = 'picker'; renderOverlay(); },
   createEx: function () { createExercise(); },
@@ -1381,6 +2595,8 @@ function bump(k, dir) {
   render();
 }
 
+var KEEP_CONFIRM = ['delSet', 'finish', 'startMod', 'startRut', 'rmEx', 'swapEx', 'cancelSess', 'rRemove', 'delMeal', 'delBody'];
+
 document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-a]');
   if (!el) return;
@@ -1389,7 +2605,7 @@ document.addEventListener('click', function (ev) {
   var a = el.getAttribute('data-a');
   if (!actions[a]) return;
   ev.preventDefault();
-  if (a !== 'delSet' && a !== 'finish' && a !== 'startMod' && S.confirm) S.confirm = null;
+  if (KEEP_CONFIRM.indexOf(a) < 0 && S.confirm) S.confirm = null;
   actions[a](el.dataset, el, ev);
 });
 
@@ -1400,6 +2616,24 @@ document.addEventListener('input', function (ev) {
     if (list) list.innerHTML = pickerList();
     var fl = document.getElementById('pick-filters');
     if (fl) fl.innerHTML = pickerFilters();
+  } else if (ev.target.id === 'food-q' && S.diet.add) {
+    S.diet.add.q = ev.target.value;
+    var l = document.getElementById('food-list');
+    if (l) l.innerHTML = addList();
+  } else if (ev.target.id === 'slot-q') {
+    S.diet.slotQ = ev.target.value;
+    var sl = S.diet.plate.slots[S.diet.slot];
+    var l2 = document.getElementById('slot-list');
+    if (l2) l2.innerHTML = foodList(S.diet.slotQ, sl.cat === 'otro' ? null : sl.cat).replace(/data-a="selFood"/g, 'data-a="slotFood"');
+  } else if (ev.target.id === 're-tipo' && S.rEdit) {
+    S.rEdit.tipo = ev.target.value;
+    var h1 = document.querySelector('.top h1');
+    if (h1) h1.textContent = 'Día ' + S.rEdit.orden + ' · ' + (S.rEdit.tipo || '…');
+  } else if (/^ri-obj-\d+$/.test(ev.target.id) && S.rEdit) {
+    var it = S.rEdit.items[Number(ev.target.id.slice(7))];
+    if (it) it.objetivo = ev.target.value;
+  } else if (ev.target.id === 'plate-name' && S.diet.plate) {
+    S.diet.plate.name = ev.target.value;
   }
 });
 

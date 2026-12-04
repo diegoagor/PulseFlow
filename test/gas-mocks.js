@@ -120,7 +120,12 @@
       var out = []; for (var i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i)); return out;
     },
     newBlob: function (bytes) { return { getDataAsString: function () { return new TextDecoder().decode(new Uint8Array(bytes)); } }; },
-    formatDate: function (d) { return new Date(d).toISOString().slice(0, 10); }
+    formatDate: function (d, tz, fmt) {
+      d = new Date(d);
+      if (fmt === 'u') return String(d.getUTCDay() || 7);
+      if (fmt === 'HH:mm') return d.toISOString().slice(11, 16);
+      return d.toISOString().slice(0, 10);
+    }
   };
   g.Session = { getScriptTimeZone: function () { return 'Europe/Madrid'; } };
   g.Logger = { log: function () {} };
