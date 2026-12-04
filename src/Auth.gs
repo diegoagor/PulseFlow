@@ -55,7 +55,10 @@ function requireUser_(token) {
 }
 
 function findUser_(id) {
-  var rows = readRows_('users');
+  // Cada llamada de la app verifica el usuario: se cachea la pestaña Usuarios.
+  var rows = cached_('users', 'all', function () {
+    return readRows_('users').map(function (u) { var o = Object.assign({}, u); delete o._row; return o; });
+  });
   for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i];
   return null;
 }

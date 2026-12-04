@@ -4,10 +4,11 @@
 <base target="_top">
 <meta charset="utf-8">
 <title>PulseFlow</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{
+  /* Tipografía del sistema: en el iPhone es San Francisco; no hay que descargar nada. */
+  --font-text:-apple-system,BlinkMacSystemFont,'SF Pro Text',system-ui,'Segoe UI',Roboto,sans-serif;
+  --font-display:-apple-system,BlinkMacSystemFont,'SF Pro Display',system-ui,'Segoe UI',Roboto,sans-serif;
   /* Modo oscuro (por defecto) */
   --bg:#0E0F11; --card:#1A1B1F; --card2:#202227; --field:#26282D; --btn:#34363C; --line:#222428; --line2:#3A3D44;
   --text:#F2F2F0; --muted:#9A9BA0; --dim:#6B6E75; --warn:#F59E5B; --danger:#FF7A6B; --shadow:none;
@@ -30,20 +31,20 @@ html[data-mode="light"] .card,html[data-mode="light"] .mod-card,html[data-mode="
 html[data-mode="light"] .btn-danger{border-color:#E8B4AE}
 html[data-mode="light"] .chip.on-light{background:var(--text);color:var(--bg)}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-text);-webkit-font-smoothing:antialiased}
 body{min-height:100vh;-webkit-tap-highlight-color:transparent}
 button{font-family:inherit;cursor:pointer;color:inherit}
 button:disabled{opacity:.45;cursor:default}
 input,select{font-family:inherit;font-size:16px}
 .num{font-variant-numeric:tabular-nums}
-.display{font-family:'Space Grotesk',sans-serif;font-weight:700}
+.display{font-family:var(--font-display);letter-spacing:-.01em;font-weight:700}
 .muted{color:var(--muted)} .dim{color:var(--dim)} .accent{color:var(--accent-fg)} .warn{color:var(--warn)}
 .small{font-size:12px} .xs{font-size:11px}
 
 #app{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding-bottom:72px}
 .top{padding:20px 20px 12px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
 .kicker{font-size:12px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
-h1{margin:4px 0 0;font-family:'Space Grotesk',sans-serif;font-size:28px;font-weight:700;line-height:1.1}
+h1{margin:4px 0 0;font-family:var(--font-display);letter-spacing:-.01em;font-size:28px;font-weight:700;line-height:1.1}
 h2{margin:0;font-size:16px;font-weight:600}
 .avatar{width:40px;height:40px;border-radius:50%;background:var(--field);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;border:0;flex:none}
 .pad{padding:0 16px}
@@ -68,7 +69,7 @@ h2{margin:0;font-size:16px;font-weight:600}
 
 /* Login */
 .brand{padding:48px 24px 24px}
-.brand .logo{font-family:'Space Grotesk',sans-serif;font-size:36px;font-weight:700}
+.brand .logo{font-family:var(--font-display);letter-spacing:-.01em;font-size:36px;font-weight:700}
 .brand .logo span{color:var(--accent-fg)}
 .user-btn{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 14px;background:var(--card);border:0;border-radius:14px;font-size:16px;font-weight:600;text-align:left}
 .field{display:flex;flex-direction:column;gap:6px}
@@ -103,7 +104,7 @@ h2{margin:0;font-size:16px;font-weight:600}
 .aibox{padding:10px 12px;border-radius:12px;background:rgba(var(--acc-rgb),.07);border:1px solid rgba(var(--acc-rgb),.35);font-size:13px;line-height:1.45}
 .numbox{background:var(--field);border-radius:14px;padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px}
 .numbox .lbl{font-size:11px;color:var(--muted);letter-spacing:.04em}
-.numbox .val{font-family:'Space Grotesk',sans-serif;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:transparent;border:0;padding:0 6px;border-radius:8px;min-height:44px;text-decoration:underline dotted var(--dim);text-underline-offset:6px}
+.numbox .val{font-family:var(--font-display);letter-spacing:-.01em;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:transparent;border:0;padding:0 6px;border-radius:8px;min-height:44px;text-decoration:underline dotted var(--dim);text-underline-offset:6px}
 .numbox .pm{display:flex;gap:8px}
 .numbox .pm button{width:52px;height:44px;border-radius:10px;border:0;background:var(--btn);font-size:20px}
 .steplbl{font-size:12px;color:var(--muted);width:44px;flex:none}
@@ -134,7 +135,7 @@ h2{margin:0;font-size:16px;font-weight:600}
 .pick-item .nm{display:flex;flex-direction:column;gap:2px;min-width:0}
 .pick-item .sub{font-size:12px;color:var(--muted)}
 .tile{background:var(--card);border-radius:14px;padding:12px 14px}
-.tile .v{font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700}
+.tile .v{font-family:var(--font-display);letter-spacing:-.01em;font-size:24px;font-weight:700}
 .evo{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;font-size:15px}
 .evo .nm{display:flex;flex-direction:column;gap:2px;min-width:0}
 .evo .pct{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
@@ -152,7 +153,7 @@ h2{margin:0;font-size:16px;font-weight:600}
 .pick-item:hover,.pick-item:focus-visible{background:var(--card2)}
 .pick-item .meta{font-size:12px;color:var(--muted);white-space:nowrap}
 .grp-title{font-size:11px;color:var(--dim);letter-spacing:.06em;text-transform:uppercase;padding:10px 10px 2px}
-.kp-display{font-family:'Space Grotesk',sans-serif;font-size:44px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;padding:6px 0;min-height:60px}
+.kp-display{font-family:var(--font-display);letter-spacing:-.01em;font-size:44px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;padding:6px 0;min-height:60px}
 .kp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .kp button{height:56px;border:0;border-radius:12px;background:var(--field);font-size:22px;font-weight:500}
 .kp button.fn{background:var(--btn);font-size:16px}
@@ -181,7 +182,7 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .small-seg button{height:34px}
 .danger{color:var(--danger)} .center{text-align:center}
 .badge{display:inline-block;font-size:11px;font-weight:600;color:var(--accent-ink);background:var(--accent);border-radius:6px;padding:1px 6px;vertical-align:middle}
-.big{font-family:'Space Grotesk',sans-serif;font-size:32px;font-weight:700;line-height:1.1}
+.big{font-family:var(--font-display);letter-spacing:-.01em;font-size:32px;font-weight:700;line-height:1.1}
 .grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .grid3 .tile{background:var(--card2);padding:10px}
 .pmbtn{width:40px;height:40px;border:0;border-radius:10px;background:var(--btn);font-size:18px;flex:none}
@@ -226,6 +227,8 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .rut-btn.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .rut-btn.on .d,.rut-btn.on .hoy{color:var(--accent-ink);opacity:.75}
 .pick-item.static{cursor:default}
+.card2{background:var(--card2);border-radius:12px;padding:10px 12px}
+.mod-card.plan{background:var(--card2)}
 .chip.rut:not(.on){border-color:rgba(var(--acc-rgb),.4)}
 
 /* Progreso */
@@ -265,7 +268,7 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .slot-proteina{border-left-color:var(--mp)} .slot-carbohidrato{border-left-color:var(--mc)} .slot-grasa{border-left-color:var(--mg)} .slot-vegetal{border-left-color:var(--good)}
 .slot-lbl{letter-spacing:.06em;color:var(--muted)}
 .slot-pick{width:100%;min-height:44px;text-align:left;border:1px dashed var(--line2);background:transparent;border-radius:10px;padding:8px 10px;font-size:15px}
-.slot-g{min-width:76px;height:40px;border:0;background:transparent;font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:700;text-decoration:underline dotted var(--dim);text-underline-offset:5px}
+.slot-g{min-width:76px;height:40px;border:0;background:transparent;font-family:var(--font-display);letter-spacing:-.01em;font-size:18px;font-weight:700;text-decoration:underline dotted var(--dim);text-underline-offset:5px}
 .plate-total{border:1px solid rgba(var(--acc-rgb),.3)}
 .pasos{white-space:pre-line;font-size:14px;line-height:1.55}
 .dtable{width:100%;border-collapse:collapse;font-size:13px}
@@ -375,10 +378,21 @@ function uuid() {
   });
 }
 
+/* ---------- Medición de tiempos (en este dispositivo, últimas 300 llamadas) ---------- */
+var T0 = Date.now();
+function perfLog(fn, ms) {
+  var a = store.get('pf_perf') || [];
+  a.push({ f: fn, ms: Math.round(ms), t: Date.now() });
+  if (a.length > 300) a = a.slice(-300);
+  store.set('pf_perf', a);
+}
+
 function rpc(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
+  var t = Date.now();
   return new Promise(function (resolve, reject) {
-    var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (err) {
+    var ok = function (r) { perfLog(fn, Date.now() - t); resolve(r); };
+    var runner = google.script.run.withSuccessHandler(ok).withFailureHandler(function (err) {
       var msg = (err && err.message) || String(err);
       msg = msg.replace(/^(Exception|Error|ScriptError):\s*/i, '');
       if (msg.indexOf('AUTH:') >= 0) {
@@ -446,7 +460,7 @@ var GOAL_ORDER = ['hipertrofia', 'fuerza', 'resistencia', 'perdida_grasa', 'mant
 function goal() { return (S.goals && S.user && S.goals[S.user.goal]) || (S.goals && S.goals.hipertrofia) || null; }
 function goalReps(ex) {
   var g = goal();
-  if (!g) return '';
+  if (!g || (ex.metrica !== 'peso_reps' && ex.metrica !== 'reps')) return ''; // tiempo o distancia: sin reps
   var r = isIsolationC(ex) ? g.repsIso : g.reps;
   return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1];
 }
@@ -668,23 +682,36 @@ function markSaved(ids) {
 /* ============================================================
    Acciones
    ============================================================ */
+function bootKey() { return 'pf_boot_' + (S.user ? S.user.id : ''); }
+
 function boot() {
   S.token = store.get('pf_token');
   S.user = store.get('pf_user');
   if (!S.token) return showLogin();
-  S.view = 'boot'; render();
-  rpc('apiBootstrap', S.token).then(applyBootstrap).catch(function (e) {
-    if (S.token) { S.view = 'home'; render(); toast(e.message, true); }
+  // Abre al instante con lo último que se vio en este móvil y actualiza en segundo plano.
+  var cached = S.user ? store.get(bootKey()) : null;
+  if (cached) {
+    try { applyBootstrap(cached, { fromCache: true }); perfLog('arranque (guardado)', Date.now() - T0); } catch (e) { cached = null; }
+  }
+  if (!cached) { S.view = 'boot'; render(); }
+  rpc('apiBootstrap', S.token).then(function (d) {
+    applyBootstrap(d, { refresh: !!cached });
+    perfLog('arranque (servidor)', Date.now() - T0);
+  }).catch(function (e) {
+    if (S.token) { if (S.view === 'boot') S.view = 'home'; render(); toast(e.message, true); }
   });
 }
 
-function applyBootstrap(d) {
+function applyBootstrap(d, opts) {
+  opts = opts || {};
+  var prevView = S.view, prevCur = S.cur, prevSession = S.session ? S.session.id : null;
+  if (!opts.fromCache) store.set('pf_boot_' + d.user.id, d);
   S.user = d.user; store.set('pf_user', d.user);
   S.modalities = d.modalities; S.exercises = d.exercises; S.aiEnabled = d.aiEnabled;
   S.insights = d.insights || [];
   S.recent = d.recent || []; S.tagGroups = d.tagGroups || [];
   S.routines = d.routines || []; S.nextRoutine = d.nextRoutine || null; S.weeklyTargets = d.weeklyTargets || {};
-  S.goals = d.goals || {};
+  S.goals = d.goals || {}; S.plans = d.plans || [];
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -701,13 +728,24 @@ function applyBootstrap(d) {
     stored.concat(S.sets.map(function (s) { return s.exercise_id; })).forEach(function (id) {
       if (exById(id) && S.sessionEx.indexOf(id) < 0) S.sessionEx.push(id);
     });
-    S.view = 'session';
-    if (S.sessionEx.length) selectExercise(S.sessionEx[S.sessionEx.length - 1], true);
-  } else {
+    var keepView = opts.refresh && prevSession === S.session.id && prevView !== 'boot';
+    if (!keepView) {
+      S.view = 'session';
+      if (S.sessionEx.length) selectExercise(S.sessionEx[S.sessionEx.length - 1], true);
+    } else if (prevCur && S.sessionEx.indexOf(prevCur) >= 0) {
+      S.cur = prevCur; // no le cambia el ejercicio a quien ya está registrando
+    }
+  } else if (!(opts.refresh && ['diet', 'progress', 'profile', 'routine', 'home'].indexOf(prevView) >= 0)) {
     S.view = 'home';
   }
+  if (S.view === 'session' && !S.session) S.view = 'home';
   render();
+  if (opts.fromCache) return;
   flush();
+  // Insights de hoy: si aún no están, se calculan después de abrir, sin hacer esperar.
+  if (d.insightsFresh === false) {
+    rpc('apiEnsureInsights', S.token).then(function (r) { S.insights = r || []; render(); }).catch(function () {});
+  }
 }
 
 function showLogin() {
@@ -723,10 +761,11 @@ function afterLogin(r) {
   S.token = r.token; S.user = r.user;
   store.set('pf_token', r.token); store.set('pf_user', r.user);
   S.login.creating = false; S.kp = null; S.view = 'boot'; render();
-  return rpc('apiBootstrap', S.token).then(applyBootstrap);
+  return rpc('apiBootstrap', S.token).then(function (d) { applyBootstrap(d); });
 }
 
 function logout(silent) {
+  if (S.user) { store.del('pf_boot_' + S.user.id); store.del('pf_diet_' + S.user.id); }
   store.del('pf_token'); store.del('pf_user');
   S.token = null; S.user = null; S.session = null; S.sets = []; S.cur = null; S.form = null;
   S.sheet = null; S.kp = null; S.review = null;
@@ -867,6 +906,7 @@ function validForm(ex, f) {
 }
 
 function enqueue(sets) {
+  S.prog.dirty = true; S.week.data = null; S.hist.data = null;
   var q = getQueue();
   sets.forEach(function (s) { S.sets.push(s); q.push({ sessionId: S.session.id, set: stripSet(s) }); });
   setQueue(q);
@@ -1221,8 +1261,9 @@ function homeStart() {
     h += '<button class="btn-text sm" style="align-self:center" data-a="editRoutine" data-id="' + esc(sel.id) + '">Editar esta rutina</button>';
     h += '</div>';
   } else {
-    h += '<div class="card stack"><div style="font-weight:600">Diseña tu rutina</div><div class="small muted">Crea tus días (Día 1 · Upper A, Día 2 · Lower A…) y la app te dirá qué toca hoy y te dejará los ejercicios listos.</div>' +
-      '<button class="btn btn-primary" data-a="newRoutine">Crear mi primera rutina</button></div>';
+    h += '<div class="card stack today"><div><div class="xs accent">PARA EMPEZAR</div><div style="font-size:20px;font-weight:700;margin-top:2px" class="display">Elige un plan</div>' +
+      '<div class="small muted">Se copian sus días a tus rutinas y la app te dirá qué toca cada día. Después lo cambias a tu gusto.</div></div>' +
+      plansList() + '<button class="btn-text sm" style="align-self:center" data-a="newRoutine">O diseña tu rutina desde cero</button></div>';
   }
   h += goalCard();
   h += insightsCard();
@@ -1395,7 +1436,61 @@ function homeRoutines() {
       (r.dia_semana ? ' · ' + DOW_LONG[r.dia_semana - 1] : '') + '</div></div><span class="arrow">›</span></button>';
   });
   h += '<button class="btn btn-ghost" data-a="newRoutine">+ Nueva rutina</button>';
+  h += '<button class="btn btn-ghost" data-a="openPlans">+ Agregar un plan listo</button>';
   return h;
+}
+
+/* ---------- Planes predefinidos ---------- */
+function planById(id) { return (S.plans || []).filter(function (p) { return p.id === id; })[0] || null; }
+
+function plansList() {
+  return (S.plans || []).map(function (pl) {
+    var m = modById(pl.modalidad_id);
+    return '<button class="mod-card plan" data-a="viewPlan" data-id="' + esc(pl.id) + '"><div style="min-width:0"><div class="t">' + esc(pl.nombre) + '</div>' +
+      '<div class="small muted">' + esc(pl.desc) + '</div><div class="xs muted" style="margin-top:4px">' + esc(m ? m.nombre : '') + ' · ' +
+      esc(pl.dias.map(function (d) { return d.tipo; }).join(' · ')) + '</div></div><span class="arrow">›</span></button>';
+  }).join('');
+}
+
+function planSheet() {
+  var pl = planById(S.planPrev);
+  if (!pl) return '';
+  var has = S.routines.length > 0, g = goal();
+  var h = '<div class="sheet" role="dialog" aria-label="' + esc(pl.nombre) + '" data-stop="1">';
+  h += '<div class="between"><div><h2>' + esc(pl.nombre) + '</h2><div class="small muted">' + esc(pl.desc) + '</div></div><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="sheet-body" style="gap:10px">' + pl.dias.map(function (d, i) {
+    var n = d.items.reduce(function (a, it) { return a + it.series; }, 0);
+    return '<div class="card2"><div class="between"><b>Día ' + ((has ? S.routines.reduce(function (a, r) { return Math.max(a, r.orden); }, 0) : 0) + i + 1) + ' · ' + esc(d.tipo) + '</b>' +
+      '<span class="xs muted">' + d.items.length + ' ejercicios · ' + n + ' series</span></div>' + d.items.map(function (it) {
+        var ex = exById(it.exercise_id);
+        return '<div class="between small" style="padding-top:5px"><span>' + esc(ex ? ex.nombre : it.exercise_id) + '</span><span class="muted num">' + (ex && goalReps(ex) ? it.series + ' × ' + esc(goalReps(ex)) : it.series + ' series') + '</span></div>';
+      }).join('') + '</div>';
+  }).join('') + '</div>';
+  if (g) h += '<div class="xs muted">Reps según tu objetivo: ' + esc(g.label.toLowerCase()) + '. Puedes cambiarlo en Perfil.</div>';
+  var busy = S.busy ? ' disabled' : '';
+  if (!has) {
+    h += '<button class="btn btn-primary btn-block" data-a="adoptPlan" data-id="' + esc(pl.id) + '"' + busy + '>' + (S.busy ? '<span class="spinner"></span>' : 'Usar este plan') + '</button>';
+  } else {
+    var c = S.confirm === 'replacePlan';
+    h += '<button class="btn btn-primary btn-block" data-a="adoptPlan" data-id="' + esc(pl.id) + '"' + busy + '>' + (S.busy ? '<span class="spinner"></span>' : 'Sumar a mis rutinas') + '</button>' +
+      '<button class="btn-text sm danger-text" data-a="replacePlan" data-id="' + esc(pl.id) + '"' + busy + '>' +
+      (c ? 'Toca otra vez: se ocultan tus ' + S.routines.length + ' rutinas actuales' : 'Reemplazar mis rutinas por este plan') + '</button>';
+  }
+  return h + '</div>';
+}
+
+function plansSheet() {
+  return '<div class="sheet" role="dialog" aria-label="Planes" data-stop="1"><div class="between"><div><h2>Planes listos</h2><div class="small muted">Toca uno para ver sus días.</div></div>' +
+    '<button class="btn-text" data-a="closeSheet">Cerrar</button></div><div class="sheet-body" style="gap:8px">' + plansList() + '</div></div>';
+}
+
+function adoptPlan(id, replace) {
+  S.busy = true; renderOverlay();
+  rpc('apiAdoptPlan', S.token, id, !!replace).then(function (r) {
+    S.routines = r.routines; S.nextRoutine = r.next; S.busy = false; S.sheet = null; S.confirm = null; S.homeRut = null;
+    S.homeTab = 'start'; S.view = 'home'; render(); window.scrollTo(0, 0);
+    toast(r.added + (r.added === 1 ? ' rutina agregada' : ' rutinas agregadas'));
+  }).catch(function (e) { S.busy = false; renderOverlay(); toast(e.message, true); });
 }
 
 function openRoutineEditor(r) {
@@ -1655,6 +1750,27 @@ function exerciseCard(ex) {
   return h + '</div>';
 }
 
+/** Tiempos medidos en este móvil: mediana y p90 por llamada. */
+function perfCard() {
+  var a = store.get('pf_perf') || [];
+  var by = {};
+  a.forEach(function (x) { (by[x.f] = by[x.f] || []).push(x.ms); });
+  var q = function (arr, p) { var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+  var fmt = function (ms) { return ms >= 1000 ? fmtNum(ms / 1000, 1) + ' s' : ms + ' ms'; };
+  var NAMES = { apiBootstrap: 'Abrir (servidor)', apiDietBootstrap: 'Abrir Dieta', apiDietDay: 'Cambiar de día', apiAddMeals: 'Registrar comida',
+    apiDeleteMeal: 'Borrar comida', apiSaveSets: 'Guardar serie', apiLastSets: 'Última vez', apiHistory: 'Historial / Progreso',
+    apiEnsureInsights: 'Calcular insights', apiStartSession: 'Empezar sesión', apiFinishSession: 'Terminar sesión', apiDietHistory: 'Progreso dieta', apiBody: 'Peso' };
+  var rows = Object.keys(by).sort(function (x, y) { return by[y].length - by[x].length; });
+  var h = '<div class="card stack"><div class="between"><h2>Rendimiento</h2><span class="xs muted">' + a.length + ' medidas en este móvil</span></div>';
+  if (!rows.length) return h + '<div class="small muted">Usa la app un par de días y aquí verás cuánto tarda cada cosa.</div></div>';
+  h += '<table class="dtable num"><thead><tr><th>Acción</th><th>n</th><th>mediana</th><th>p90</th></tr></thead><tbody>' + rows.map(function (f) {
+    var v = by[f];
+    return '<tr><td>' + esc(NAMES[f] || f) + '</td><td>' + v.length + '</td><td>' + fmt(q(v, 0.5)) + '</td><td>' + fmt(q(v, 0.9)) + '</td></tr>';
+  }).join('') + '</tbody></table>';
+  return h + '<div class="xs muted">Tiempo desde que tocas hasta que llega la respuesta. "Arranque" cuenta desde que se abre la página.</div>' +
+    '<button class="btn-text sm" data-a="perfReset">Borrar medidas</button></div>';
+}
+
 function viewProfile() {
   var h = '<div class="top"><div><div class="kicker">Perfil</div><h1>' + esc(S.user.nombre) + '</h1></div><div class="avatar">' + initials(S.user.nombre) + '</div></div>';
   h += '<div class="pad stack">';
@@ -1711,6 +1827,7 @@ function viewProfile() {
   }
   var q = getQueue().length;
   if (q) h += '<div class="card between"><span class="warn">' + q + ' series sin enviar</span><button class="btn" data-a="flush">Enviar ahora</button></div>';
+  h += perfCard();
   h += '<button class="btn btn-ghost btn-block" data-a="logout">Cambiar de usuario</button>';
   h += '</div>';
   return h + nav('profile');
@@ -1726,7 +1843,7 @@ function loadHistory(force) {
   if (P.loading || (P.data && P.data.days === P.days && !force)) return;
   P.loading = true; render();
   flush().then(function () { return rpc('apiHistory', S.token, P.days); }).then(function (r) {
-    P.data = r; P.loading = false; render();
+    P.data = r; P.loading = false; P.at = Date.now(); render();
   }).catch(function (e) { P.loading = false; render(); toast(e.message, true); });
 }
 
@@ -2186,11 +2303,19 @@ function fmtK(n) { return Math.round(n).toLocaleString('es-ES'); }
 function loadDiet() {
   var D = S.diet;
   if (!D.date) D.date = todayKey();
-  if (!D.boot && !D.booting && !D.bootErr) {
+  if (!D.fresh && !D.booting && !D.bootErr) {
+    // Catálogo guardado en el móvil para mostrar al instante; una llamada trae catálogo + día.
+    if (!D.boot) { var c = store.get('pf_diet_' + S.user.id); if (c) D.boot = c; }
     D.booting = true;
-    rpc('apiDietBootstrap', S.token).then(function (r) { D.boot = r; D.booting = false; render(); })
-      .catch(function (e) { D.booting = false; D.bootErr = true; render(); toast(e.message, true); });
+    var date = D.date;
+    rpc('apiDietBootstrap', S.token, date).then(function (r) {
+      D.booting = false; D.fresh = true;
+      if (r.day) { if (D.date === r.day.fecha) D.day = r.day; delete r.day; }
+      D.boot = r; store.set('pf_diet_' + S.user.id, r); render();
+    }).catch(function (e) { D.booting = false; D.bootErr = true; render(); toast(e.message, true); });
+    return;
   }
+  if (D.booting) return;
   if ((!D.day || D.day.fecha !== D.date) && !D.dayLoading && D.dayErr !== D.date) loadDay();
 }
 function loadDay() {
@@ -2359,10 +2484,11 @@ function newFoodSheet() {
 function addMealLines(lines, msg) {
   S.busy = true; renderOverlay(); render();
   lines.forEach(function (l) { l.id = uuid(); l.fecha = l.fecha || S.diet.date; });
-  return rpc('apiAddMeals', S.token, lines).then(function () {
+  return rpc('apiAddMeals', S.token, lines).then(function (r) {
     S.busy = false; S.sheet = null; S.diet.hist = null; S.diet.boot.frequent = S.diet.boot.frequent || [];
     lines.forEach(function (l) { if (l.alimento_id && S.diet.boot.frequent.indexOf(l.alimento_id) < 0) S.diet.boot.frequent.unshift(l.alimento_id); });
-    renderOverlay(); loadDay(); toast(msg || 'Registrado');
+    if (r && r.day && r.day.fecha === S.diet.date) S.diet.day = r.day; else loadDay();
+    renderOverlay(); render(); toast(msg || 'Registrado');
   }).catch(function (e) { S.busy = false; renderOverlay(); render(); toast(e.message, true); });
 }
 
@@ -2555,6 +2681,8 @@ function renderOverlay() {
   else if (S.sheet === 'body') h = bodySheet();
   else if (S.sheet === 'mod') h = modSheet();
   else if (S.sheet === 'mods') h = modsSheet();
+  else if (S.sheet === 'plan') h = planSheet();
+  else if (S.sheet === 'plans') h = plansSheet();
   if (!h) { o.innerHTML = ''; return; }
   var prevQ = document.getElementById('pick-q') || document.getElementById('food-q') || document.getElementById('slot-q');
   var focusQ = prevQ && document.activeElement === prevQ ? prevQ.id : null;
@@ -2795,13 +2923,24 @@ var actions = {
     S.confirm = null;
     if (d.v === 'diet') { S.view = 'diet'; S.diet.date = S.diet.date || todayKey(); }
     else if (d.v === 'profile') S.view = 'profile';
-    else if (d.v === 'progress') { S.view = 'progress'; S.prog.ex = null; S.prog.tip = null; S.prog.data = null; }
+    else if (d.v === 'progress') {
+      S.view = 'progress'; S.prog.ex = null; S.prog.tip = null;
+      // Reutiliza lo cargado salvo que tenga más de 2 min o hayas registrado algo desde entonces.
+      if (!S.prog.at || Date.now() - S.prog.at > 120000 || S.prog.dirty) { S.prog.data = null; S.prog.dirty = false; }
+    }
     else { S.view = S.session ? 'session' : 'home'; S.rEdit = null; }
     render(); window.scrollTo(0, 0);
   },
   /* Inicio */
   homeTab: function (d) { S.homeTab = d.v; if (d.v === 'week') S.week.data = null; render(); },
   viewRut: function (d) { S.homeRut = d.id; S.confirm = null; render(); },
+  viewPlan: function (d) { S.planPrev = d.id; S.confirm = null; S.sheet = 'plan'; renderOverlay(); },
+  openPlans: function () { S.sheet = 'plans'; renderOverlay(); },
+  adoptPlan: function (d) { adoptPlan(d.id, false); },
+  replacePlan: function (d) {
+    if (S.confirm !== 'replacePlan') { S.confirm = 'replacePlan'; return renderOverlay(); }
+    adoptPlan(d.id, true);
+  },
   freeSess: function () { S.sheet = 'mods'; renderOverlay(); },
   viewMod: function (d) { S.modPrev = d.id; S.sheet = 'mod'; renderOverlay(); },
   startRut: function (d) {
@@ -2893,9 +3032,10 @@ var actions = {
       toast(r.updated + ' ejercicios ajustados a ' + goal().label.toLowerCase());
     }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
   },
+  perfReset: function () { store.del('pf_perf'); render(); toast('Medidas borradas'); },
   setPalette: function (d) { var t = theme(); t.palette = d.v; store.set('pf_theme', t); applyTheme(); render(); },
   setMode: function (d) { var t = theme(); t.mode = d.v; store.set('pf_theme', t); applyTheme(); render(); },
-  dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; render(); },
+  dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; S.diet.fresh = false; render(); },
   dietTab: function (d) { S.diet.tab = d.v; render(); window.scrollTo(0, 0); },
   dietDate: function (d) { var n = shiftDay(S.diet.date, Number(d.v)); if (n > todayKey()) return; S.diet.date = n; render(); },
   dietGo: function (d) { S.diet.date = d.v; S.diet.tab = 'today'; render(); window.scrollTo(0, 0); },
@@ -2946,7 +3086,11 @@ var actions = {
     var D = S.diet, m = D.day.meals.filter(function (x) { return x.id === d.id; })[0];
     D.day.meals = D.day.meals.filter(function (x) { return x.id !== d.id; });
     render();
-    rpc('apiDeleteMeal', S.token, d.id).then(function () { D.hist = null; loadDay(); toast('Borrado'); })
+    rpc('apiDeleteMeal', S.token, d.id).then(function (r) {
+      D.hist = null;
+      if (r && r.day && r.day.fecha === D.date) { D.day = r.day; render(); } else loadDay();
+      toast('Borrado');
+    })
       .catch(function (e) { if (m) D.day.meals.push(m); render(); toast(e.message, true); });
   },
   slotPick: function (d) { S.diet.slot = Number(d.i); S.diet.slotQ = ''; S.sheet = 'slot'; renderOverlay(); },
@@ -3109,7 +3253,7 @@ function bump(k, dir) {
   render();
 }
 
-var KEEP_CONFIRM = ['delSet', 'finish', 'startMod', 'startRut', 'rmEx', 'cancelSess', 'rRemove', 'delMeal', 'delBody'];
+var KEEP_CONFIRM = ['replacePlan', 'delSet', 'finish', 'startMod', 'startRut', 'rmEx', 'cancelSess', 'rRemove', 'delMeal', 'delBody'];
 
 document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-a]');

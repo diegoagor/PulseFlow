@@ -26,13 +26,9 @@ function sessionOut_(s) {
 /** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
 function apiBootstrap(token) {
   var user = requireUser_(token);
-  var modalities = readRows_('modalities')
-    .filter(function (m) { return bool_(m.activo); })
-    .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
-    .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; });
-  var exercises = readRows_('exercises')
-    .filter(function (e) { return bool_(e.activo); })
-    .map(exerciseOut_);
+  ensureCatalog_();
+  var cat = catalog_();
+  var modalities = cat.modalities, exercises = cat.exercises;
 
   var open = null;
   var mySessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
@@ -43,9 +39,9 @@ function apiBootstrap(token) {
   // Una sesión abierta hace más de 18 h se considera abandonada.
   if (open && Date.now() - new Date(open.inicio).getTime() > 18 * 3600000) open = null;
 
-  // Una sola lectura de Series: series de la sesión abierta y ejercicios recientes.
+  // Una sola lectura de las últimas filas de Series: series de la sesión abierta y ejercicios recientes.
   var sets = [], lastUse = {};
-  readRows_('sets').forEach(function (s) {
+  readRecent_('sets', 3000).rows.forEach(function (s) {
     if (String(s.user_id) !== String(user.id)) return;
     if (open && String(s.session_id) === String(open.id)) sets.push(setOut_(s));
     var t = new Date(s.ts).getTime() || 0, id = String(s.exercise_id);
@@ -53,17 +49,32 @@ function apiBootstrap(token) {
   });
   var recent = Object.keys(lastUse).sort(function (a, b) { return lastUse[b] - lastUse[a]; }).slice(0, 30);
   ensureDailyTrigger_();
-  ensureCatalog_();
-  var insights = [];
-  try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
+  // Los insights NO se calculan al abrir: se devuelven los últimos guardados y,
+  // si no son de hoy, la app pide recalcularlos en segundo plano (apiEnsureInsights).
+  var ins = { list: [], fresh: true };
+  try { ins = insightsCached_(user); } catch (e) { Logger.log('insights: ' + e); }
+  var insights = ins.list;
   var routines = routinesFor_(user.id);
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
     routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
-    weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(),
-    session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
+    weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(), plans: plansPublic_(exercises),
+    session: open ? sessionOut_(open) : null, sets: sets, insights: insights, insightsFresh: ins.fresh, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
+}
+
+/** Modalidades y ejercicios activos (cacheados). */
+function catalog_() {
+  return cached_('cat', 'v1', function () {
+    return {
+      modalities: readRows_('modalities')
+        .filter(function (m) { return bool_(m.activo); })
+        .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+        .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; }),
+      exercises: readRows_('exercises').filter(function (e) { return bool_(e.activo); }).map(exerciseOut_)
+    };
+  });
 }
 
 function apiStartSession(token, modalidadId, rutinaId) {
@@ -115,10 +126,14 @@ function lastSets_(userId, exerciseId, currentSessionId) {
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
 
-  var mine = readRows_('sets').filter(function (s) {
+  var match = function (s) {
     return String(s.user_id) === String(userId) && String(s.exercise_id) === String(exerciseId) &&
       String(s.session_id) !== String(currentSessionId || '');
-  });
+  };
+  // Primero en las filas recientes; solo si ahí no está, se lee toda la pestaña.
+  var rec = readRecent_('sets', 3000);
+  var mine = rec.rows.filter(match);
+  if (!mine.length && !rec.complete) mine = readRows_('sets').filter(match);
   var result = { fecha: null, sets: [] };
   if (mine.length) {
     var latest = mine.reduce(function (a, b) { return new Date(b.ts) > new Date(a.ts) ? b : a; });
@@ -252,7 +267,10 @@ function apiHistory(token, days) {
     if (String(s.user_id) === String(user.id)) sessions[String(s.id)] = sessionOut_(s);
   });
   var sets = [], used = {};
-  readRows_('sets').forEach(function (s) {
+  // Con un periodo acotado alcanza con las filas recientes (si cubren el periodo).
+  var rec = days ? readRecent_('sets', 5000) : { rows: readRows_('sets'), complete: true };
+  if (!rec.complete && rec.rows.length && new Date(rec.rows[0].ts).getTime() > from) rec = { rows: readRows_('sets'), complete: true };
+  rec.rows.forEach(function (s) {
     if (String(s.user_id) !== String(user.id)) return;
     if ((new Date(s.ts).getTime() || 0) < from) return;
     var o = setOut_(s);
