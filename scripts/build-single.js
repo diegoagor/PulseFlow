@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const src = (f) => fs.readFileSync(path.join(root, 'src', f), 'utf8');
-const order = ['Config.gs', 'Db.gs', 'Seed.gs', 'Tags.gs', 'Setup.gs', 'Auth.gs', 'Api.gs', 'Routines.gs', 'Goals.gs', 'SeedNutrition.gs', 'Diet.gs', 'Body.gs', 'Claude.gs', 'Insights.gs', 'Code.gs'];
+const order = ['Config.gs', 'Db.gs', 'Seed.gs', 'Tags.gs', 'Setup.gs', 'Auth.gs', 'Api.gs', 'Routines.gs', 'Goals.gs', 'Plans.gs', 'SeedNutrition.gs', 'Diet.gs', 'Body.gs', 'Claude.gs', 'Insights.gs', 'Code.gs'];
 const all = fs.readdirSync(path.join(root, 'src')).filter((f) => f.endsWith('.gs'));
 const missing = all.filter((f) => !order.includes(f));
 if (missing.length) throw new Error('Añade a la lista de build-single.js: ' + missing.join(', '));

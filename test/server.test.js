@@ -510,6 +510,33 @@ test('objetivo: guardar en perfil, catálogo de movilidad y ajustar rutinas', ()
   assert.strictEqual(r.routines[0].items.find((i) => i.exercise_id === 'gym-remo-en-maquina').series, 4, 'las series no cambian');
 });
 
+/* ---------------- Planes predefinidos ---------------- */
+test('planes: todos sus ejercicios existen en el catálogo inicial', () => {
+  const ids = new Set(G.readRows_('exercises').map((e) => e.id));
+  G.PLANS.forEach((pl) => pl.dias.forEach((d) => d.items.forEach((spec) => {
+    assert.ok(ids.has(spec.split('|')[0]), pl.id + ': falta ' + spec);
+  })));
+});
+
+test('planes: un usuario nuevo los ve y adopta uno con las reps de su objetivo', () => {
+  const nu = G.apiCreateUser('Nuevo', '4321', '');
+  const b = G.apiBootstrap(nu.token);
+  assert.strictEqual(b.routines.length, 0);
+  assert.ok(b.plans.length >= 4 && b.plans.every((p) => p.dias.every((d) => d.items.length)));
+  G.apiSetProfile(nu.token, { objetivo_entreno: 'resistencia' });
+  const r = G.apiAdoptPlan(nu.token, 'upper-lower', false);
+  assert.strictEqual(r.added, 4);
+  assert.deepStrictEqual([...r.routines.map((x) => x.nombre)], ['Día 1 · Upper A', 'Día 2 · Lower A', 'Día 3 · Upper B', 'Día 4 · Lower B']);
+  assert.strictEqual(r.routines[0].items[0].objetivo, '15–20');
+  assert.strictEqual(r.next, r.routines[0].id);
+  // Sumar otro plan numera a continuación; reemplazar oculta los anteriores.
+  assert.strictEqual(G.apiAdoptPlan(nu.token, 'full-body', false).routines.length, 7);
+  const rep = G.apiAdoptPlan(nu.token, 'ppl', true);
+  assert.deepStrictEqual([...rep.routines.map((x) => x.nombre)], ['Día 1 · Push', 'Día 2 · Pull', 'Día 3 · Pierna']);
+  assert.strictEqual(G.apiRoutines(tokA).routines.every((x) => !/Push/.test(x.nombre)), true, 'no toca las rutinas de otros');
+  throwsMsg(() => G.apiAdoptPlan(nu.token, 'nope'), /Plan no encontrado/);
+});
+
 test('el lock siempre se libera', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });

@@ -370,7 +370,7 @@ function applyBootstrap(d) {
   S.insights = d.insights || [];
   S.recent = d.recent || []; S.tagGroups = d.tagGroups || [];
   S.routines = d.routines || []; S.nextRoutine = d.nextRoutine || null; S.weeklyTargets = d.weeklyTargets || {};
-  S.goals = d.goals || {};
+  S.goals = d.goals || {}; S.plans = d.plans || [];
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -907,8 +907,9 @@ function homeStart() {
     h += '<button class="btn-text sm" style="align-self:center" data-a="editRoutine" data-id="' + esc(sel.id) + '">Editar esta rutina</button>';
     h += '</div>';
   } else {
-    h += '<div class="card stack"><div style="font-weight:600">Diseña tu rutina</div><div class="small muted">Crea tus días (Día 1 · Upper A, Día 2 · Lower A…) y la app te dirá qué toca hoy y te dejará los ejercicios listos.</div>' +
-      '<button class="btn btn-primary" data-a="newRoutine">Crear mi primera rutina</button></div>';
+    h += '<div class="card stack today"><div><div class="xs accent">PARA EMPEZAR</div><div style="font-size:20px;font-weight:700;margin-top:2px" class="display">Elige un plan</div>' +
+      '<div class="small muted">Se copian sus días a tus rutinas y la app te dirá qué toca cada día. Después lo cambias a tu gusto.</div></div>' +
+      plansList() + '<button class="btn-text sm" style="align-self:center" data-a="newRoutine">O diseña tu rutina desde cero</button></div>';
   }
   h += goalCard();
   h += insightsCard();
@@ -1081,7 +1082,61 @@ function homeRoutines() {
       (r.dia_semana ? ' · ' + DOW_LONG[r.dia_semana - 1] : '') + '</div></div><span class="arrow">›</span></button>';
   });
   h += '<button class="btn btn-ghost" data-a="newRoutine">+ Nueva rutina</button>';
+  h += '<button class="btn btn-ghost" data-a="openPlans">+ Agregar un plan listo</button>';
   return h;
+}
+
+/* ---------- Planes predefinidos ---------- */
+function planById(id) { return (S.plans || []).filter(function (p) { return p.id === id; })[0] || null; }
+
+function plansList() {
+  return (S.plans || []).map(function (pl) {
+    var m = modById(pl.modalidad_id);
+    return '<button class="mod-card plan" data-a="viewPlan" data-id="' + esc(pl.id) + '"><div style="min-width:0"><div class="t">' + esc(pl.nombre) + '</div>' +
+      '<div class="small muted">' + esc(pl.desc) + '</div><div class="xs muted" style="margin-top:4px">' + esc(m ? m.nombre : '') + ' · ' +
+      esc(pl.dias.map(function (d) { return d.tipo; }).join(' · ')) + '</div></div><span class="arrow">›</span></button>';
+  }).join('');
+}
+
+function planSheet() {
+  var pl = planById(S.planPrev);
+  if (!pl) return '';
+  var has = S.routines.length > 0, g = goal();
+  var h = '<div class="sheet" role="dialog" aria-label="' + esc(pl.nombre) + '" data-stop="1">';
+  h += '<div class="between"><div><h2>' + esc(pl.nombre) + '</h2><div class="small muted">' + esc(pl.desc) + '</div></div><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  h += '<div class="sheet-body" style="gap:10px">' + pl.dias.map(function (d, i) {
+    var n = d.items.reduce(function (a, it) { return a + it.series; }, 0);
+    return '<div class="card2"><div class="between"><b>Día ' + ((has ? S.routines.reduce(function (a, r) { return Math.max(a, r.orden); }, 0) : 0) + i + 1) + ' · ' + esc(d.tipo) + '</b>' +
+      '<span class="xs muted">' + d.items.length + ' ejercicios · ' + n + ' series</span></div>' + d.items.map(function (it) {
+        var ex = exById(it.exercise_id);
+        return '<div class="between small" style="padding-top:5px"><span>' + esc(ex ? ex.nombre : it.exercise_id) + '</span><span class="muted num">' + it.series + ' × ' + esc(ex ? goalReps(ex) || '–' : '') + '</span></div>';
+      }).join('') + '</div>';
+  }).join('') + '</div>';
+  if (g) h += '<div class="xs muted">Reps según tu objetivo: ' + esc(g.label.toLowerCase()) + '. Puedes cambiarlo en Perfil.</div>';
+  var busy = S.busy ? ' disabled' : '';
+  if (!has) {
+    h += '<button class="btn btn-primary btn-block" data-a="adoptPlan" data-id="' + esc(pl.id) + '"' + busy + '>' + (S.busy ? '<span class="spinner"></span>' : 'Usar este plan') + '</button>';
+  } else {
+    var c = S.confirm === 'replacePlan';
+    h += '<button class="btn btn-primary btn-block" data-a="adoptPlan" data-id="' + esc(pl.id) + '"' + busy + '>' + (S.busy ? '<span class="spinner"></span>' : 'Sumar a mis rutinas') + '</button>' +
+      '<button class="btn-text sm danger-text" data-a="replacePlan" data-id="' + esc(pl.id) + '"' + busy + '>' +
+      (c ? 'Toca otra vez: se ocultan tus ' + S.routines.length + ' rutinas actuales' : 'Reemplazar mis rutinas por este plan') + '</button>';
+  }
+  return h + '</div>';
+}
+
+function plansSheet() {
+  return '<div class="sheet" role="dialog" aria-label="Planes" data-stop="1"><div class="between"><div><h2>Planes listos</h2><div class="small muted">Toca uno para ver sus días.</div></div>' +
+    '<button class="btn-text" data-a="closeSheet">Cerrar</button></div><div class="sheet-body" style="gap:8px">' + plansList() + '</div></div>';
+}
+
+function adoptPlan(id, replace) {
+  S.busy = true; renderOverlay();
+  rpc('apiAdoptPlan', S.token, id, !!replace).then(function (r) {
+    S.routines = r.routines; S.nextRoutine = r.next; S.busy = false; S.sheet = null; S.confirm = null; S.homeRut = null;
+    S.homeTab = 'start'; S.view = 'home'; render(); window.scrollTo(0, 0);
+    toast(r.added + (r.added === 1 ? ' rutina agregada' : ' rutinas agregadas'));
+  }).catch(function (e) { S.busy = false; renderOverlay(); toast(e.message, true); });
 }
 
 function openRoutineEditor(r) {
@@ -2241,6 +2296,8 @@ function renderOverlay() {
   else if (S.sheet === 'body') h = bodySheet();
   else if (S.sheet === 'mod') h = modSheet();
   else if (S.sheet === 'mods') h = modsSheet();
+  else if (S.sheet === 'plan') h = planSheet();
+  else if (S.sheet === 'plans') h = plansSheet();
   if (!h) { o.innerHTML = ''; return; }
   var prevQ = document.getElementById('pick-q') || document.getElementById('food-q') || document.getElementById('slot-q');
   var focusQ = prevQ && document.activeElement === prevQ ? prevQ.id : null;
@@ -2488,6 +2545,13 @@ var actions = {
   /* Inicio */
   homeTab: function (d) { S.homeTab = d.v; if (d.v === 'week') S.week.data = null; render(); },
   viewRut: function (d) { S.homeRut = d.id; S.confirm = null; render(); },
+  viewPlan: function (d) { S.planPrev = d.id; S.confirm = null; S.sheet = 'plan'; renderOverlay(); },
+  openPlans: function () { S.sheet = 'plans'; renderOverlay(); },
+  adoptPlan: function (d) { adoptPlan(d.id, false); },
+  replacePlan: function (d) {
+    if (S.confirm !== 'replacePlan') { S.confirm = 'replacePlan'; return renderOverlay(); }
+    adoptPlan(d.id, true);
+  },
   freeSess: function () { S.sheet = 'mods'; renderOverlay(); },
   viewMod: function (d) { S.modPrev = d.id; S.sheet = 'mod'; renderOverlay(); },
   startRut: function (d) {
@@ -2795,7 +2859,7 @@ function bump(k, dir) {
   render();
 }
 
-var KEEP_CONFIRM = ['delSet', 'finish', 'startMod', 'startRut', 'rmEx', 'cancelSess', 'rRemove', 'delMeal', 'delBody'];
+var KEEP_CONFIRM = ['replacePlan', 'delSet', 'finish', 'startMod', 'startRut', 'rmEx', 'cancelSess', 'rRemove', 'delMeal', 'delBody'];
 
 document.addEventListener('click', function (ev) {
   var el = ev.target.closest('[data-a]');

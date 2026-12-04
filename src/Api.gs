@@ -60,7 +60,7 @@ function apiBootstrap(token) {
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
     routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
-    weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(),
+    weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(), plans: plansPublic_(exercises),
     session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };

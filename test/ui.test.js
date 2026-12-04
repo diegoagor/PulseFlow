@@ -488,6 +488,30 @@ function buildPage() {
   await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
   await page.waitForSelector('text=Desayuno');
   await shot('34-claro-coral-dieta');
+  // 28. Usuario nuevo: ve los planes y adopta uno
+  await page.evaluate(() => { localStorage.setItem('pf_theme', JSON.stringify({ palette: 'lima', mode: 'dark' })); document.documentElement.setAttribute('data-mode', 'dark'); document.documentElement.setAttribute('data-theme', 'lima'); });
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.click('[data-a="logout"]');
+  await page.click('[data-a="showCreate"]');
+  await page.fill('#nu-nombre', 'Laura');
+  await page.fill('#nu-pin', '5555'); await page.fill('#nu-pin2', '5555');
+  await page.click('[data-a="createUser"]');
+  await page.waitForSelector('text=Elige un plan');
+  assert.ok(await page.locator('[data-a="viewPlan"]').count() >= 4);
+  await shot('35-usuario-nuevo-planes');
+  await page.click('[data-a="viewPlan"][data-id="full-body"]');
+  await page.waitForSelector('.sheet >> text=Full body A');
+  await shot('36-vista-plan');
+  await page.click('[data-a="adoptPlan"]');
+  await page.waitForSelector('text=3 rutinas agregadas');
+  await page.waitForSelector('text=HOY TE TOCA');
+  assert.match(await page.textContent('.today'), /Full body A/);
+  assert.strictEqual(await page.evaluate(() => readRows_('routines').filter((r) => r.tipo === 'Full body A').length), 1);
+  await page.click('[data-a="homeTab"][data-v="routines"]');
+  await page.click('[data-a="openPlans"]');
+  await page.click('[data-a="viewPlan"][data-id="casa"]');
+  await page.waitForSelector('text=Sumar a mis rutinas');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
   await browser.close();
 
   if (errors.length) { console.error('Errores en la página:\n' + errors.join('\n')); process.exit(1); }
