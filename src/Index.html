@@ -7,6 +7,17 @@
 <?!= include('Styles'); ?>
 </head>
 <body>
+<script>
+// Tema y modo claro/oscuro antes de pintar nada, para que no parpadee.
+(function () {
+  var t = {};
+  try { t = JSON.parse(localStorage.getItem('pf_theme')) || {}; } catch (e) {}
+  var m = t.mode || 'auto';
+  if (m === 'auto') m = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t.palette || 'lima');
+  document.documentElement.setAttribute('data-mode', m);
+})();
+</script>
 <div id="app"><div class="loading"><span class="spinner"></span></div></div>
 <div id="overlay"></div>
 <div id="toast" role="status" aria-live="polite"></div>

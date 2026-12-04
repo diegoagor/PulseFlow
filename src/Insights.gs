@@ -100,11 +100,56 @@ function generateInsightsFor_(user, now) {
 function computeInsights_(user, now) {
   var exById = {};
   readRows_('exercises').forEach(function (e) { exById[String(e.id)] = exerciseOut_(e); });
-  var sessions = {};
-  readRows_('sessions').forEach(function (s) { sessions[String(s.id)] = s; });
   var sets = readRows_('sets').filter(function (s) { return String(s.user_id) === String(user.id); }).map(setOut_);
   var inbody = readRows_('inbody').filter(function (r) { return norm_(r.usuario) === norm_(user.nombre); });
-  return buildInsights_(sets, exById, inbody, now);
+  // Reps que pusiste en tus rutinas: mandan sobre el objetivo genérico.
+  var routineReps = {};
+  routinesFor_(user.id).forEach(function (r) {
+    r.items.forEach(function (i) { if (i.objetivo && !routineReps[i.exercise_id]) routineReps[i.exercise_id] = i.objetivo; });
+  });
+  // Proteína media de los últimos 7 días con comidas registradas (para "perder grasa").
+  var t = targetsOf_(user), protein = null;
+  if (t.proteina_g) {
+    var byDay = {}, from = dateKey_(new Date(now.getTime() - 7 * 86400000));
+    readRows_('meals').forEach(function (m) {
+      if (String(m.user_id) !== String(user.id)) return;
+      var k = dateKey_(m.fecha);
+      if (k > from && k <= dateKey_(now)) byDay[k] = (byDay[k] || 0) + (num_(m.proteina_g) || 0);
+    });
+    var days = Object.keys(byDay);
+    if (days.length >= 3) protein = { avg: days.reduce(function (a, k) { return a + byDay[k]; }, 0) / days.length, target: t.proteina_g, days: days.length };
+  }
+  return buildInsights_(sets, exById, inbody, now, goalRules_(user), { routineReps: routineReps, protein: protein });
+}
+
+/** "8–10", "12" o "3 × 8–10" → {lo, hi}. */
+function parseRange_(txt) {
+  var t = parseTarget_(txt);
+  if (t) return { lo: t.lo, hi: t.hi };
+  var m = String(txt || '').match(/(\d+)(?:\s*[–\-a]\s*(\d+))?/);
+  if (!m) return null;
+  var lo = Number(m[1]), hi = Number(m[2] || m[1]);
+  return { lo: Math.min(lo, hi), hi: Math.max(lo, hi) };
+}
+
+function isCardio_(ex) {
+  return ex.metrica === 'distancia_tiempo' || /^(cardio|monoestructural|rodaje|calidad)$/i.test(ex.grupo) || (ex.tags || []).indexOf('Cardio') >= 0;
+}
+function isMobility_(ex) { return ex.modalidad_id === 'movilidad' || (ex.tags || []).indexOf('Movilidad') >= 0; }
+
+/** Hasta n nombres de ejercicios que cumplan pred, primero los del material que prefiere el objetivo. */
+function goalExercises_(exById, goal, pred, n) {
+  var pref = goal.prefer || [], basics = (goal.basics || []).map(norm_);
+  var rank = function (e) {
+    var b = basics.indexOf(norm_(e.nombre));
+    if (b >= 0) return -100 + b; // los básicos del objetivo, primero y en su orden
+    var tags = e.tags || [], best = 99;
+    pref.forEach(function (p, i) { if (tags.indexOf(p) >= 0) best = Math.min(best, i); });
+    return best;
+  };
+  return Object.keys(exById).map(function (id) { return exById[id]; }).filter(pred)
+    .sort(function (a, b) { return rank(a) - rank(b) || a.nombre.localeCompare(b.nombre); })
+    .slice(0, n).map(function (e) { return e.nombre; });
 }
 
 function parseTarget_(objetivo) {
@@ -122,7 +167,10 @@ function roundTo_(v, step) { return Math.round(v / step) * step; }
 
 function fmtKg_(v) { return String(Math.round(v * 100) / 100).replace('.', ',') + ' kg'; }
 
-function buildInsights_(sets, exById, inbody, now) {
+function buildInsights_(sets, exById, inbody, now, goal, extra) {
+  goal = goal || goalRules_(null);
+  extra = extra || {};
+  var routineReps = extra.routineReps || {};
   var out = [];
   var DAY = 86400000;
   var nowMs = now.getTime();
@@ -148,7 +196,9 @@ function buildInsights_(sets, exById, inbody, now) {
     if (!last || nowMs - last.ts > INSIGHT_RULES.staleDays * DAY) return;
 
     if (ex.metrica === 'peso_reps') {
-      var t = parseTarget_(ex.objetivo) || { lo: INSIGHT_RULES.defaultRepRange[0], hi: INSIGHT_RULES.defaultRepRange[1] };
+      // Rango de reps: el de tu rutina; si no, el del ejercicio (solo en hipertrofia, que es como está el catálogo); si no, el del objetivo.
+      var gr = isIsolation_(ex) ? goal.repsIso : goal.reps;
+      var t = parseRange_(routineReps[ex.id]) || (goal.key === 'hipertrofia' ? parseTarget_(ex.objetivo) : null) || { lo: gr[0], hi: gr[1] };
       var summary = function (ss) {
         var top = Math.max.apply(null, ss.sets.map(function (x) { return x.peso_kg || 0; }));
         var work = ss.sets.filter(function (x) { return (x.peso_kg || 0) === top; });
@@ -160,6 +210,7 @@ function buildInsights_(sets, exById, inbody, now) {
       var L = summary(last);
       if (L.top <= 0) return;
       var inc = L.top < 20 ? 1 : (isLowerBody_(ex) ? 5 : 2.5);
+      if (goal.incFactor < 1 && L.top >= 20) inc = isLowerBody_(ex) ? 2.5 : 1; // resistencia/movilidad: saltos pequeños
       var base = { tipo: 'progresion', ref: ex.id };
 
       // Estancamiento: mismas cargas y mismas (o menos) reps varias sesiones seguidas.
@@ -216,18 +267,26 @@ function buildInsights_(sets, exById, inbody, now) {
   /* 2. Volumen semanal por grupo muscular */
   var week = nowMs - 7 * DAY, prevWeek = nowMs - 14 * DAY;
   var cur = {}, prev = {}, trainedThisWeek = false, kmCur = 0, kmPrev = 0;
+  var cardioMin = 0, mobilityMin = 0, compoundSets = 0;
   sets.forEach(function (s) {
     var ex = exById[s.exercise_id];
     if (!ex) return;
     var ts = new Date(s.ts).getTime();
     if (ts >= week) trainedThisWeek = true;
+    if (ts >= week) {
+      // Minutos: por tiempo registrado; si la serie es de reps, cuenta ~1 min.
+      var mins = s.tiempo_s ? s.tiempo_s / 60 : (s.reps ? 1 : 0);
+      if (isMobility_(ex)) { mobilityMin += mins; return; }
+      if (isCardio_(ex)) cardioMin += mins;
+      else if (ex.metrica === 'peso_reps' && !isIsolation_(ex) && /barra|mancuernas/i.test((ex.tags || []).join(','))) compoundSets++;
+    } else if (isMobility_(ex)) return;
     if (ex.metrica === 'distancia_tiempo') {
       if (ts >= week) kmCur += s.distancia_km || 0; else if (ts >= prevWeek) kmPrev += s.distancia_km || 0;
       return;
     }
     if (ex.metrica === 'tiempo') return;
     var g = Object.prototype.hasOwnProperty.call(INSIGHT_RULES.groupAlias, ex.grupo) ? INSIGHT_RULES.groupAlias[ex.grupo] : ex.grupo;
-    if (!g || !INSIGHT_RULES.weeklySets[g]) return;
+    if (!g || !goal.weeklySets[g]) return;
     if (ts >= week) cur[g] = (cur[g] || 0) + 1; else if (ts >= prevWeek) prev[g] = (prev[g] || 0) + 1;
   });
 
@@ -236,8 +295,9 @@ function buildInsights_(sets, exById, inbody, now) {
       titulo: 'Esta semana no has entrenado', detalle: 'No hay series en los últimos 7 días.' });
   } else if (trainedThisWeek) {
     var falta = [], sobra = [];
-    Object.keys(INSIGHT_RULES.weeklySets).forEach(function (g) {
-      var r = INSIGHT_RULES.weeklySets[g], n = cur[g] || 0;
+    Object.keys(goal.weeklySets).forEach(function (g) {
+      var r = goal.weeklySets[g], n = cur[g] || 0;
+      if (!r[1]) return;
       if (n < r[0]) falta.push({ g: g, n: n, min: r[0] });
       else if (n > r[1]) sobra.push({ g: g, n: n, max: r[1] });
       var p = prev[g] || 0;
@@ -251,9 +311,7 @@ function buildInsights_(sets, exById, inbody, now) {
         titulo: x.g + ': posible sobrecarga', detalle: x.n + ' series en 7 días (más de ' + x.max + '). Considera repartirlas o descargar.' });
     });
     falta.sort(function (a, b) { return (a.n / a.min) - (b.n / b.min); }).forEach(function (x, i) {
-      var sugeridos = Object.keys(exById).map(function (id) { return exById[id]; })
-        .filter(function (e) { return e.modalidad_id === 'gym' && e.grupo === x.g && e.metrica === 'peso_reps'; })
-        .slice(0, 2).map(function (e) { return e.nombre; });
+      var sugeridos = goalExercises_(exById, goal, function (e) { return e.modalidad_id === 'gym' && e.grupo === x.g && e.metrica === 'peso_reps'; }, 2);
       out.push({ tipo: 'grupo', ref: x.g, nivel: x.n === 0 ? 'alerta' : 'info', valor: x.n, orden: 40 + i,
         titulo: x.g + ': ' + (x.n === 0 ? 'sin entrenar esta semana' : 'falta volumen'),
         detalle: x.n + ' de ' + x.min + ' series mínimas en 7 días.' + (sugeridos.length ? ' Ideas: ' + sugeridos.join(', ') + '.' : '') });
@@ -264,6 +322,34 @@ function buildInsights_(sets, exById, inbody, now) {
         titulo: 'Más empuje que tirón', detalle: 'Pecho ' + pe + ' series vs espalda ' + es + '. Equilibra con más remos o jalones.' });
     }
   }
+  /* 2b. Según tu objetivo */
+  if (sets.length) {
+    var lbl = goal.label;
+    if (goal.cardioMin && cardioMin < goal.cardioMin) {
+      out.push({ tipo: 'objetivo', ref: 'cardio', nivel: cardioMin < goal.cardioMin / 3 ? 'alerta' : 'info', valor: Math.round(cardioMin), orden: 36,
+        titulo: 'Cardio: ' + Math.round(cardioMin) + ' de ' + goal.cardioMin + ' min esta semana',
+        detalle: 'Para "' + lbl + '" conviene llegar a ~' + goal.cardioMin + ' min semanales. Ideas: ' +
+          goalExercises_(exById, goal, function (e) { return e.modalidad_id === 'gym' && isCardio_(e); }, 3).join(', ') + '.' });
+    }
+    if (goal.mobilityMin && mobilityMin < goal.mobilityMin) {
+      out.push({ tipo: 'objetivo', ref: 'movilidad', nivel: 'info', valor: Math.round(mobilityMin), orden: 37,
+        titulo: 'Movilidad: ' + Math.round(mobilityMin) + ' de ' + goal.mobilityMin + ' min esta semana',
+        detalle: 'Haz una sesión corta de Movilidad (10–15 min). Ideas: ' +
+          goalExercises_(exById, goal, isMobility_, 3).join(', ') + '.' });
+    }
+    if (goal.compoundMin && trainedThisWeek && compoundSets < goal.compoundMin) {
+      out.push({ tipo: 'objetivo', ref: 'basicos', nivel: 'info', valor: compoundSets, orden: 34,
+        titulo: 'Fuerza: ' + compoundSets + ' series de básicos esta semana',
+        detalle: 'Para ganar fuerza, apunta a ' + goal.compoundMin + '+ series semanales de ejercicios multiarticulares con barra o mancuernas. Ideas: ' +
+          goalExercises_(exById, goal, function (e) { return e.modalidad_id === 'gym' && e.metrica === 'peso_reps' && !isIsolation_(e) && (e.tags || []).indexOf('Barra') >= 0; }, 3).join(', ') + '.' });
+    }
+    if (goal.proteinCheck && extra.protein && extra.protein.avg < extra.protein.target * 0.9) {
+      out.push({ tipo: 'objetivo', ref: 'proteina', nivel: 'alerta', valor: Math.round(extra.protein.avg), orden: 9,
+        titulo: 'Proteína baja para perder grasa sin perder músculo',
+        detalle: 'Media de ' + Math.round(extra.protein.avg) + ' g/día en tus últimos ' + extra.protein.days + ' días registrados, frente a ' + extra.protein.target + ' g de objetivo.' });
+    }
+  }
+
   if (kmPrev > 0 && kmCur > kmPrev * (1 + INSIGHT_RULES.runningWeeklyIncrease)) {
     out.push({ tipo: 'grupo', ref: 'Running', nivel: 'alerta', valor: Math.round(kmCur * 10) / 10, orden: 33,
       titulo: 'Running: +' + Math.round((kmCur / kmPrev - 1) * 100) + '% de km esta semana',

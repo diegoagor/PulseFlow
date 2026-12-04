@@ -29,7 +29,7 @@ let tokA, tokB, userA, sessA, sessB;
 
 test('setup crea pestañas y carga el catálogo', () => {
   const r = G.setup();
-  assert.ok(r.modalities === 4, 'modalidades: ' + r.modalities);
+  assert.ok(r.modalities === 5, 'modalidades: ' + r.modalities);
   assert.ok(r.exercises > 60, 'ejercicios: ' + r.exercises);
   assert.ok(G.__SS.getSheetByName('Series'));
   assert.ok(!G.__SS.getSheetByName('Hoja 1'), 'la hoja por defecto se borra');
@@ -71,7 +71,7 @@ test('código de invitación si SIGNUP_CODE está definido', () => {
 
 test('bootstrap devuelve catálogo por modalidad', () => {
   const b = G.apiBootstrap(tokA);
-  assert.deepStrictEqual([...b.modalities.map((m) => m.id)], ['gym', 'casa', 'crossfit', 'running']);
+  assert.deepStrictEqual([...b.modalities.map((m) => m.id)], ['gym', 'casa', 'crossfit', 'running', 'movilidad']);
   assert.ok(b.exercises.some((e) => e.id === 'gym-press-de-pecho-en-maquina' && e.metrica === 'peso_reps'));
   assert.ok(b.exercises.some((e) => e.modalidad_id === 'running' && e.metrica === 'distancia_tiempo'));
   assert.strictEqual(b.session, null);
@@ -463,6 +463,51 @@ test('cuerpo: registrar peso, validar y aislar por usuario', () => {
   assert.strictEqual(r.items[1].peso_kg, 105.2);
   assert.strictEqual(G.apiBody(tokB).items.length, 0);
   throwsMsg(() => G.apiDeleteBody(tokB, r.items[0].id), /otro usuario/);
+});
+
+/* ---------------- Objetivos de entreno ---------------- */
+test('objetivo: fuerza cambia el rango de reps y pide básicos', () => {
+  const sets = mk('press', 's1', 1, [{ peso_kg: 80, reps: 6, rir: 2 }, { peso_kg: 80, reps: 6, rir: 2 }]);
+  const hip = find(G.buildInsights_(sets, IEX, [], NOW), (i) => i.ref === 'press');
+  assert.strictEqual(hip.nivel, 'mantener', 'hipertrofia (3 × 8–10): 6 reps no alcanza');
+  const fz = G.buildInsights_(sets, IEX, [], NOW, G.goalRules_({ objetivo_entreno: 'fuerza' }));
+  assert.strictEqual(find(fz, (i) => i.ref === 'press').nivel, 'subir', 'fuerza (3–6): 6 reps con RIR 2 → subir');
+  assert.ok(fz.some((i) => i.ref === 'basicos'), 'avisa de pocos básicos');
+});
+
+test('objetivo: las reps de la rutina mandan sobre el objetivo', () => {
+  const sets = mk('press', 's1', 1, [{ peso_kg: 80, reps: 6, rir: 2 }, { peso_kg: 80, reps: 6, rir: 2 }]);
+  const out = G.buildInsights_(sets, IEX, [], NOW, G.goalRules_({ objetivo_entreno: 'fuerza' }), { routineReps: { press: '8–10' } });
+  assert.strictEqual(find(out, (i) => i.ref === 'press').nivel, 'mantener');
+});
+
+test('objetivo: resistencia y perder grasa vigilan cardio; movilidad extra y proteína', () => {
+  const sets = mk('press', 's1', 1, [{ peso_kg: 40, reps: 20, rir: 2 }, { peso_kg: 40, reps: 20, rir: 2 }]);
+  const res = G.buildInsights_(sets, IEX, [], NOW, G.goalRules_({ objetivo_entreno: 'resistencia' }));
+  const p = find(res, (i) => i.ref === 'press');
+  assert.strictEqual(p.nivel, 'subir');
+  assert.strictEqual(p.valor, 41, 'resistencia: saltos pequeños');
+  assert.match(find(res, (i) => i.ref === 'cardio').titulo, /0 de 150 min/);
+  const g = G.goalRules_({ objetivo_entreno: 'perdida_grasa', movilidad_extra: true });
+  const pg = G.buildInsights_(sets, IEX, [], NOW, g, { protein: { avg: 110, target: 160, days: 5 } });
+  assert.ok(pg.some((i) => i.ref === 'movilidad'));
+  assert.ok(pg.some((i) => i.ref === 'proteina' && i.nivel === 'alerta'));
+  assert.ok(!G.buildInsights_(sets, IEX, [], NOW).some((i) => i.tipo === 'objetivo'), 'hipertrofia sin extras: nada nuevo');
+});
+
+test('objetivo: guardar en perfil, catálogo de movilidad y ajustar rutinas', () => {
+  throwsMsg(() => G.apiSetProfile(tokA, { objetivo_entreno: 'volar' }), /inválido/);
+  const u = G.apiSetProfile(tokA, { objetivo_entreno: 'fuerza', movilidad_extra: true });
+  assert.strictEqual(u.goal, 'fuerza');
+  assert.strictEqual(u.extraMobility, true);
+  const b = G.apiBootstrap(tokA);
+  assert.deepStrictEqual([...b.weeklyTargets.Pecho], [6, 12]);
+  assert.ok(b.goals.movilidad && b.exercises.some((e) => e.modalidad_id === 'movilidad' && e.tags.includes('Movilidad')));
+  const r = G.apiApplyGoalToRoutines(tokA);
+  assert.ok(r.updated >= 1);
+  const it = r.routines[0].items.find((i) => i.exercise_id === EX);
+  assert.strictEqual(it.objetivo, '3–6');
+  assert.strictEqual(r.routines[0].items.find((i) => i.exercise_id === 'gym-remo-en-maquina').series, 4, 'las series no cambian');
 });
 
 test('el lock siempre se libera', () => {

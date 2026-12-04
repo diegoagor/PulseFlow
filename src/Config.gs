@@ -10,7 +10,7 @@ var SHEETS = {
     name: 'Usuarios',
     // Objetivos de dieta y cuerpo: se editan desde Perfil o en el Sheet.
     headers: ['id', 'nombre', 'pin_hash', 'salt', 'unidad', 'creado', 'sexo', 'altura_cm', 'peso_objetivo_kg',
-      'kcal_objetivo', 'proteina_objetivo_g', 'pct_proteina', 'pct_carbs', 'pct_grasas']
+      'kcal_objetivo', 'proteina_objetivo_g', 'pct_proteina', 'pct_carbs', 'pct_grasas', 'objetivo_entreno', 'movilidad_extra']
   },
   modalities: {
     name: 'Modalidades',

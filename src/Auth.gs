@@ -64,7 +64,8 @@ function publicUser_(u) {
   return {
     id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg',
     sexo: String(u.sexo || '') === 'mujer' ? 'mujer' : 'hombre',
-    targets: targetsOf_(u)
+    targets: targetsOf_(u),
+    goal: goalOf_(u), extraMobility: goalRules_(u).extraMobility
   };
 }
 
@@ -89,6 +90,11 @@ function apiSetProfile(token, data) {
     if (data.sexo !== 'hombre' && data.sexo !== 'mujer') throw new Error('Valor inválido.');
     patch.sexo = data.sexo;
   }
+  if (data.objetivo_entreno !== undefined) {
+    if (!GOALS[data.objetivo_entreno]) throw new Error('Objetivo inválido.');
+    patch.objetivo_entreno = data.objetivo_entreno;
+  }
+  if (data.movilidad_extra !== undefined) patch.movilidad_extra = !!data.movilidad_extra;
   var nums = { kcal_objetivo: [500, 6000, 0], proteina_objetivo_g: [20, 400, 0], pct_proteina: [5, 70, 0], pct_carbs: [0, 80, 0],
     pct_grasas: [5, 70, 0], peso_objetivo_kg: [30, 300, 1], altura_cm: [100, 250, 0] };
   Object.keys(nums).forEach(function (k) {

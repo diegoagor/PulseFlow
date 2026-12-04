@@ -8,9 +8,27 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{
+  /* Modo oscuro (por defecto) */
   --bg:#0E0F11; --card:#1A1B1F; --card2:#202227; --field:#26282D; --btn:#34363C; --line:#222428; --line2:#3A3D44;
-  --text:#F2F2F0; --muted:#9A9BA0; --dim:#6B6E75; --accent:#C6F432; --accent-ink:#0E0F11; --warn:#F59E5B; --danger:#FF7A6B;
+  --text:#F2F2F0; --muted:#9A9BA0; --dim:#6B6E75; --warn:#F59E5B; --danger:#FF7A6B; --shadow:none;
+  /* Tema Lima por defecto: --accent rellena botones (con --accent-ink encima); --accent-fg es para texto y líneas. */
+  --accent:#C6F432; --accent-ink:#0E0F11; --acc-d:#C6F432; --acc-l:#4D7C0F; --acc-rgb:198,244,50; --accent-fg:var(--acc-d);
+  color-scheme:dark;
 }
+html[data-mode="light"]{
+  --bg:#F3F3EF; --card:#FFFFFF; --card2:#F4F4F0; --field:#ECECE7; --btn:#DEDED8; --line:#E7E7E2; --line2:#CDCDC6;
+  --text:#16171A; --muted:#5E6067; --dim:#8E9097; --warn:#B45309; --danger:#C2362A; --shadow:0 1px 2px rgba(0,0,0,.06),0 1px 1px rgba(0,0,0,.03);
+  --accent-fg:var(--acc-l); color-scheme:light;
+}
+/* Paletas (4 temas). Cada una define relleno, tinta sobre el relleno y color de texto para oscuro (d) y claro (l). */
+html[data-theme="oceano"]{--accent:#38BDF8; --accent-ink:#03131C; --acc-d:#5ECBFA; --acc-l:#0369A1; --acc-rgb:56,189,248}
+html[data-theme="coral"]{--accent:#FF8A65; --accent-ink:#1C0A04; --acc-d:#FF9B7A; --acc-l:#C2410C; --acc-rgb:255,138,101}
+html[data-theme="violeta"]{--accent:#A78BFA; --accent-ink:#120A24; --acc-d:#B8A2FF; --acc-l:#6D28D9; --acc-rgb:167,139,250}
+html[data-mode="dark"]{--accent-fg:var(--acc-d)}
+html[data-mode="light"]{--accent-fg:var(--acc-l)}
+html[data-mode="light"] .card,html[data-mode="light"] .mod-card,html[data-mode="light"] .tile,html[data-mode="light"] .user-btn{box-shadow:var(--shadow)}
+html[data-mode="light"] .btn-danger{border-color:#E8B4AE}
+html[data-mode="light"] .chip.on-light{background:var(--text);color:var(--bg)}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 body{min-height:100vh;-webkit-tap-highlight-color:transparent}
@@ -19,7 +37,7 @@ button:disabled{opacity:.45;cursor:default}
 input,select{font-family:inherit;font-size:16px}
 .num{font-variant-numeric:tabular-nums}
 .display{font-family:'Space Grotesk',sans-serif;font-weight:700}
-.muted{color:var(--muted)} .dim{color:var(--dim)} .accent{color:var(--accent)} .warn{color:var(--warn)}
+.muted{color:var(--muted)} .dim{color:var(--dim)} .accent{color:var(--accent-fg)} .warn{color:var(--warn)}
 .small{font-size:12px} .xs{font-size:11px}
 
 #app{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;padding-bottom:72px}
@@ -39,9 +57,9 @@ h2{margin:0;font-size:16px;font-weight:600}
 .btn{min-height:44px;border:0;border-radius:12px;padding:0 16px;font-size:15px;font-weight:600;background:var(--btn)}
 .btn-primary{background:var(--accent);color:var(--accent-ink)}
 .btn-ghost{background:transparent;border:1px solid var(--btn)}
-.btn-text{background:transparent;border:0;color:var(--accent);font-weight:600;min-height:44px;padding:0 6px;font-size:14px}
+.btn-text{background:transparent;border:0;color:var(--accent-fg);font-weight:600;min-height:44px;padding:0 6px;font-size:14px}
 .btn-block{width:100%;height:52px;font-size:16px}
-.btn-danger{background:transparent;border:1px solid #5a2e2a;color:var(--danger)}
+.btn-danger{background:transparent;border:1px solid var(--danger);color:var(--danger)}
 .chip{min-width:48px;height:36px;padding:0 10px;border-radius:10px;font-size:13px;border:1px solid var(--btn);background:transparent;font-variant-numeric:tabular-nums}
 .chip.on{border:0;background:var(--accent);color:var(--accent-ink);font-weight:600}
 .chip.on-light{border:0;background:var(--text);color:var(--bg);font-weight:600}
@@ -51,22 +69,22 @@ h2{margin:0;font-size:16px;font-weight:600}
 /* Login */
 .brand{padding:48px 24px 24px}
 .brand .logo{font-family:'Space Grotesk',sans-serif;font-size:36px;font-weight:700}
-.brand .logo span{color:var(--accent)}
+.brand .logo span{color:var(--accent-fg)}
 .user-btn{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:10px 14px;background:var(--card);border:0;border-radius:14px;font-size:16px;font-weight:600;text-align:left}
 .field{display:flex;flex-direction:column;gap:6px}
 .field label{font-size:12px;color:var(--muted)}
 .input{height:48px;border-radius:12px;border:1px solid var(--btn);background:var(--card2);color:var(--text);padding:0 12px;width:100%}
-.input:focus{outline:2px solid var(--accent);outline-offset:1px}
+.input:focus{outline:2px solid var(--accent-fg);outline-offset:1px}
 
 /* Home */
 .mod-card{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:72px;padding:14px 16px;border:0;border-radius:16px;background:var(--card);text-align:left}
 .mod-card .t{font-size:17px;font-weight:600}
-.mod-card .arrow{color:var(--accent);font-size:20px}
-.resume{border:1px solid var(--accent);background:rgba(198,244,50,.07)}
+.mod-card .arrow{color:var(--accent-fg);font-size:20px}
+.resume{border:1px solid var(--accent-fg);background:rgba(var(--acc-rgb),.07)}
 
 /* Sesión */
 .progress{height:6px;background:var(--field);border-radius:3px;overflow:hidden}
-.progress>div{height:100%;background:var(--accent);border-radius:3px}
+.progress>div{height:100%;background:var(--accent-fg);border-radius:3px}
 .ex-tabs{display:flex;gap:6px;overflow-x:auto;padding:0 16px 12px;scrollbar-width:none}
 .ex-tabs::-webkit-scrollbar{display:none}
 .ex-tab{flex:none;max-width:180px;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--btn);background:transparent;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -74,15 +92,15 @@ h2{margin:0;font-size:16px;font-weight:600}
 .ex-tab .cnt{opacity:.7;margin-left:4px}
 .set-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 4px 4px 12px;background:var(--card2);border-radius:10px;font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums;min-height:40px}
 .set-row .v{color:var(--text)}
-.set-row.editing{outline:2px solid var(--accent);outline-offset:-2px}
-.editing-box{padding:8px 12px;border-radius:10px;background:rgba(198,244,50,.09);border:1px solid rgba(198,244,50,.35);font-size:14px}
+.set-row.editing{outline:2px solid var(--accent-fg);outline-offset:-2px}
+.editing-box{padding:8px 12px;border-radius:10px;background:rgba(var(--acc-rgb),.09);border:1px solid rgba(var(--acc-rgb),.35);font-size:14px}
 .set-row .x{width:36px;height:36px;border:0;background:transparent;color:var(--dim);font-size:18px;border-radius:8px}
 .lastbox{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px dashed var(--line2);border-radius:12px}
 .ins{padding:10px 12px;border-radius:12px;background:var(--field);border-left:3px solid var(--dim);font-size:13px;line-height:1.45}
 .ins .xs{color:var(--muted);letter-spacing:.06em}
-.ins-subir{border-left-color:var(--accent)} .ins-subir .xs{color:var(--accent)}
+.ins-subir{border-left-color:var(--accent-fg)} .ins-subir .xs{color:var(--accent-fg)}
 .ins-bajar,.ins-alerta{border-left-color:var(--warn)} .ins-bajar .xs,.ins-alerta .xs{color:var(--warn)}
-.aibox{padding:10px 12px;border-radius:12px;background:rgba(198,244,50,.07);border:1px solid rgba(198,244,50,.35);font-size:13px;line-height:1.45}
+.aibox{padding:10px 12px;border-radius:12px;background:rgba(var(--acc-rgb),.07);border:1px solid rgba(var(--acc-rgb),.35);font-size:13px;line-height:1.45}
 .numbox{background:var(--field);border-radius:14px;padding:10px;display:flex;flex-direction:column;align-items:center;gap:6px}
 .numbox .lbl{font-size:11px;color:var(--muted);letter-spacing:.04em}
 .numbox .val{font-family:'Space Grotesk',sans-serif;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:transparent;border:0;padding:0 6px;border-radius:8px;min-height:44px;text-decoration:underline dotted var(--dim);text-underline-offset:6px}
@@ -120,13 +138,13 @@ h2{margin:0;font-size:16px;font-weight:600}
 .evo{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:52px;padding:8px 0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;font-size:15px}
 .evo .nm{display:flex;flex-direction:column;gap:2px;min-width:0}
 .evo .pct{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
-.evo .pct.up{color:var(--accent)} .evo .pct.down{color:var(--warn)}
+.evo .pct.up{color:var(--accent-fg)} .evo .pct.down{color:var(--warn)}
 .sess-detail{display:flex;flex-direction:column;gap:8px;padding:0 0 8px 8px;border-left:2px solid var(--line2)}
 .chart{width:100%;height:auto;display:block;overflow:visible}
 .chart .grid{stroke:var(--line2);stroke-width:1}
 .chart .axis{fill:var(--dim);font-size:10px;font-variant-numeric:tabular-nums}
-.chart .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.chart .pt{fill:var(--accent);stroke:var(--card);stroke-width:2}
+.chart .ln{fill:none;stroke:var(--accent-fg);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .pt{fill:var(--accent-fg);stroke:var(--card);stroke-width:2}
 .chart .pt.on{stroke:var(--text)}
 .chart .hit{fill:transparent;cursor:pointer}
 .tipline{color:var(--muted)} .tipline b{color:var(--text);font-weight:600}
@@ -143,19 +161,19 @@ h2{margin:0;font-size:16px;font-weight:600}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;height:64px;padding-bottom:env(safe-area-inset-bottom);background:var(--bg);border-top:1px solid var(--line);display:flex;justify-content:center;z-index:10}
 nav.tabs .in{width:100%;max-width:480px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
 nav.tabs button{border:0;background:transparent;font-size:12px;color:var(--muted)}
-nav.tabs button.on{color:var(--accent);font-weight:600}
+nav.tabs button.on{color:var(--accent-fg);font-weight:600}
 
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 14px;border-radius:12px;font-size:14px;font-weight:500;max-width:90vw;z-index:40;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.show{opacity:1}
 #toast.err{background:var(--danger);color:#1a0b09}
-.spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--btn);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle}
+.spinner{display:inline-block;width:16px;height:16px;border:2px solid var(--btn);border-top-color:var(--accent-fg);border-radius:50%;animation:spin .8s linear infinite;vertical-align:middle}
 @keyframes spin{to{transform:rotate(360deg)}}
 .loading{padding:80px 0;text-align:center;color:var(--muted)}
 .empty{padding:16px;text-align:center;color:var(--muted);font-size:14px}
 ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 
 /* Pestañas segmentadas */
-:root{--mp:#C6F432;--mc:#6EA8FE;--mg:#F5B544;--good:#4ADE80}
+:root{--mp:#84CC16;--mc:#3B82F6;--mg:#F59E0B;--good:#22C55E}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;background:var(--card);border-radius:14px;padding:4px}
 .seg button{height:38px;border:0;border-radius:10px;background:transparent;font-size:13px;font-weight:500;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
 .seg button.on{background:var(--field);color:var(--text);font-weight:600}
@@ -174,36 +192,36 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .chip.warn-chip{border-color:var(--warn);color:var(--warn)}
 
 /* Inicio: hoy toca / semana / rutinas */
-.today{border:1px solid rgba(198,244,50,.35)}
+.today{border:1px solid rgba(var(--acc-rgb),.35)}
 .rut-list{display:flex;flex-direction:column;gap:6px;padding:8px 10px;background:var(--card2);border-radius:12px}
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
 .day{display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 0;border-radius:10px;background:var(--card2);font-size:12px;color:var(--muted)}
 .day i{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--line2)}
-.day.on i{background:var(--accent);border-color:var(--accent)}
+.day.on i{background:var(--accent-fg);border-color:var(--accent-fg)}
 .day.today{outline:1px solid var(--line2);color:var(--text)}
 .plan-row{padding:6px 0;border-top:1px solid var(--line);font-size:15px}
 .gbar{display:flex;flex-direction:column;gap:4px}
 .track{position:relative;height:8px;background:var(--field);border-radius:4px;overflow:hidden;display:block}
 .track .fill{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--dim)}
-.track .fill.ok{background:var(--accent)} .track .fill.low{background:var(--warn)} .track .fill.high{background:var(--danger)} .track .fill.mp{background:var(--mp)}
+.track .fill.ok{background:var(--accent-fg)} .track .fill.low{background:var(--warn)} .track .fill.high{background:var(--danger)} .track .fill.mp{background:var(--mp)}
 .track .band{position:absolute;top:0;bottom:0;background:rgba(255,255,255,.09)}
 .ritem{display:flex;flex-direction:column;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
 .ritem .x,.food-row .x,.list-row .x,.slot .x{width:34px;height:34px;border:0;background:transparent;color:var(--dim);font-size:16px;border-radius:8px}
 .ritem .x:disabled{opacity:.25}
 
 /* Sesión */
-.ex-tab.done{border-color:var(--accent);color:var(--accent)}
+.ex-tab.done{border-color:var(--accent-fg);color:var(--accent-fg)}
 .ex-tab.done.on{color:var(--bg)}
 .ex-actions{justify-content:space-between;margin-top:-6px}
 .rut-row{margin-bottom:2px}
 .alts{display:flex;flex-direction:column;gap:6px;margin-top:-4px}
 .alts .xs{letter-spacing:.04em}
-.chip.alt{border-color:rgba(198,244,50,.4);height:auto;min-height:32px;padding:6px 10px;text-align:left}
+.chip.alt{border-color:rgba(var(--acc-rgb),.4);height:auto;min-height:32px;padding:6px 10px;text-align:left}
 .alts .chip.more{flex:none}
 .rut-pick{margin:0 -2px}
 .rut-pick .chip{flex:none}
 .pick-item.static{cursor:default}
-.chip.rut:not(.on){border-color:rgba(198,244,50,.4)}
+.chip.rut:not(.on){border-color:rgba(var(--acc-rgb),.4)}
 
 /* Progreso */
 .rank{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;padding:6px 0;border:0;background:transparent;text-align:left;font-size:14px}
@@ -218,7 +236,7 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .heat-legend i{flex:1;height:8px;border-radius:4px;background:linear-gradient(90deg,rgb(255,107,91),rgb(245,181,68),rgb(74,222,128))}
 .mlist{display:grid;grid-template-columns:1fr 1fr;gap:4px 16px}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
-.chart .bar{fill:var(--accent);opacity:.85} .chart .bar.over{fill:var(--warn)}
+.chart .bar{fill:var(--accent-fg);opacity:.85} .chart .bar.over{fill:var(--warn)}
 .chart .target{stroke:var(--text);stroke-width:1;stroke-dasharray:4 4;opacity:.6}
 .chart .axis.tgt{fill:var(--muted)}
 
@@ -232,7 +250,7 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .mleg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
 .mleg b{color:var(--text);font-weight:600}
 .meal{gap:6px;padding:12px 14px}
-.addbtn{width:36px;height:36px;border-radius:10px;border:0;background:var(--field);color:var(--accent);font-size:20px;font-weight:600}
+.addbtn{width:36px;height:36px;border-radius:10px;border:0;background:var(--field);color:var(--accent-fg);font-size:20px;font-weight:600}
 .food-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 .food-row .nm{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:14px}
 .mgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
@@ -243,18 +261,49 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .slot-lbl{letter-spacing:.06em;color:var(--muted)}
 .slot-pick{width:100%;min-height:44px;text-align:left;border:1px dashed var(--line2);background:transparent;border-radius:10px;padding:8px 10px;font-size:15px}
 .slot-g{min-width:76px;height:40px;border:0;background:transparent;font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:700;text-decoration:underline dotted var(--dim);text-underline-offset:5px}
-.plate-total{border:1px solid rgba(198,244,50,.3)}
+.plate-total{border:1px solid rgba(var(--acc-rgb),.3)}
 .pasos{white-space:pre-line;font-size:14px;line-height:1.55}
 .dtable{width:100%;border-collapse:collapse;font-size:13px}
 .dtable th{font-weight:500;color:var(--muted);text-align:right;padding:4px 2px;font-size:11px}
 .dtable td{text-align:right;padding:7px 2px;border-top:1px solid var(--line)}
 .dtable th:first-child,.dtable td:first-child{text-align:left}
 .dtable tr[data-a]{cursor:pointer}
-.dtable td.warn{color:var(--warn)} .dtable td.accent{color:var(--accent)}
+.dtable td.warn{color:var(--warn)} .dtable td.accent{color:var(--accent-fg)}
 </style>
 
+<style>
+/* Apariencia (Perfil) */
+.swatches{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.swatch{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 4px;border-radius:12px;border:1px solid var(--line2);background:transparent;font-size:12px}
+.swatch i{width:28px;height:28px;border-radius:50%}
+.swatch.on{border:2px solid var(--accent-fg)}
+/* Objetivos de entreno */
+.goals{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.goal{display:flex;flex-direction:column;gap:3px;text-align:left;padding:10px 12px;border-radius:12px;border:1px solid var(--line2);background:transparent;min-height:64px}
+.goal b{font-size:14px} .goal span{font-size:12px;color:var(--muted);line-height:1.3}
+.goal.on{border:2px solid var(--accent-fg);background:rgba(var(--acc-rgb),.07)}
+.goal-card{border:1px solid var(--line2)}
+.goal-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.goal-facts div{background:var(--card2);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:2px}
+.goal-facts b{font-size:14px} .goal-facts span{font-size:11px;color:var(--muted)}
+.switch{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;background:transparent;border:0;padding:4px 0;text-align:left;font-size:14px}
+.switch i{flex:none;width:44px;height:26px;border-radius:13px;background:var(--btn);position:relative;transition:background .15s}
+.switch i:after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.switch.on i{background:var(--accent)} .switch.on i:after{left:21px}
+</style>
 </head>
 <body>
+<script>
+// Tema y modo claro/oscuro antes de pintar nada, para que no parpadee.
+(function () {
+  var t = {};
+  try { t = JSON.parse(localStorage.getItem('pf_theme')) || {}; } catch (e) {}
+  var m = t.mode || 'auto';
+  if (m === 'auto') m = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t.palette || 'lima');
+  document.documentElement.setAttribute('data-mode', m);
+})();
+</script>
 <div id="app"><div class="loading"><span class="spinner"></span></div></div>
 <div id="overlay"></div>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -387,6 +436,18 @@ function routineTarget(exId) {
   return r.items.filter(function (i) { return i.exercise_id === orig; })[0] || null;
 }
 
+/* ---------- Objetivo de entreno ---------- */
+var GOAL_ORDER = ['hipertrofia', 'fuerza', 'resistencia', 'perdida_grasa', 'mantenimiento', 'movilidad'];
+function goal() { return (S.goals && S.user && S.goals[S.user.goal]) || (S.goals && S.goals.hipertrofia) || null; }
+function goalReps(ex) {
+  var g = goal();
+  if (!g) return '';
+  var r = isIsolationC(ex) ? g.repsIso : g.reps;
+  return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1];
+}
+function isIsolationC(ex) { return /curl|extension|elevaciones|elevacion|vuelo|aperturas|pec deck|gemelos|face pull|crunch|triceps en polea/.test(norm(ex.nombre)); }
+function fmtRest(r) { var f = function (s) { return s % 60 ? fmtDur(s) : (s / 60) + ' min'; }; return r[1] < 60 ? r[0] + '–' + r[1] + ' s' : f(r[0]) + '–' + f(r[1]); }
+
 /* ---------- Alternativas: ejercicios que trabajan los mismos músculos ---------- */
 function similarExercises(ex, n) {
   var a = musclesOf(ex), ka = Object.keys(a);
@@ -413,6 +474,8 @@ function similarExercises(ex, n) {
     }
     if (S.recent.indexOf(e.id) >= 0) sc += 0.15;   // ya lo conoces
     if (matOf(e) && matOf(e) !== mat) sc += 0.05;  // otro material: útil si la máquina está ocupada
+    var g = goal();
+    if (g && g.prefer && g.prefer.slice(0, 2).some(function (t) { return (e.tags || []).indexOf(t) >= 0; })) sc += 0.05; // encaja con tu objetivo
     return sc >= 0.5 ? { e: e, sc: sc } : null;
   }).filter(Boolean).sort(function (x, y) { return y.sc - x.sc; }).slice(0, n || 3).map(function (x) { return x.e; });
 }
@@ -466,6 +529,21 @@ function kickerDate() {
   return new Date().toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' })
     .replace(/\./g, '').replace(',', '').toUpperCase();
 }
+/* ---------- Tema (paleta + claro/oscuro), guardado en este dispositivo ---------- */
+var PALETTES = [['lima', 'Lima', '#C6F432'], ['oceano', 'Océano', '#38BDF8'], ['coral', 'Coral', '#FF8A65'], ['violeta', 'Violeta', '#A78BFA']];
+function theme() { return Object.assign({ palette: 'lima', mode: 'auto' }, store.get('pf_theme') || {}); }
+function applyTheme() {
+  var t = theme(), m = t.mode;
+  if (m === 'auto') m = window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t.palette);
+  document.documentElement.setAttribute('data-mode', m);
+}
+if (window.matchMedia) {
+  var mq = matchMedia('(prefers-color-scheme: light)');
+  var onScheme = function () { if (theme().mode === 'auto') applyTheme(); };
+  if (mq.addEventListener) mq.addEventListener('change', onScheme); else if (mq.addListener) mq.addListener(onScheme);
+}
+
 function initials(name) { return esc(String(name || '?').trim().charAt(0).toUpperCase()); }
 
 /* ============================================================
@@ -601,6 +679,7 @@ function applyBootstrap(d) {
   S.insights = d.insights || [];
   S.recent = d.recent || []; S.tagGroups = d.tagGroups || [];
   S.routines = d.routines || []; S.nextRoutine = d.nextRoutine || null; S.weeklyTargets = d.weeklyTargets || {};
+  S.goals = d.goals || {};
   S.session = d.session;
   S.sets = d.sets.map(function (s) { s.pending = false; return s; });
   if (S.session) {
@@ -1070,6 +1149,21 @@ function viewLogin() {
   return h;
 }
 
+/** Guarda el objetivo y recalcula los insights con las nuevas reglas. */
+function saveGoal(data) {
+  var prev = { goal: S.user.goal, extra: S.user.extraMobility };
+  if (data.objetivo_entreno) S.user.goal = data.objetivo_entreno;
+  if (data.movilidad_extra !== undefined) S.user.extraMobility = data.movilidad_extra;
+  if (goal()) S.weeklyTargets = goal().weeklySets;
+  S.week.data = null; render();
+  rpc('apiSetProfile', S.token, data).then(function (u) {
+    S.user = u; store.set('pf_user', u);
+    if (goal()) S.weeklyTargets = goal().weeklySets;
+    render(); toast('Objetivo: ' + goal().label + (u.extraMobility && u.goal !== 'movilidad' ? ' + movilidad' : ''));
+    return rpc('apiRefreshInsights', S.token).then(function (r) { S.insights = r || []; render(); });
+  }).catch(function (e) { S.user.goal = prev.goal; S.user.extraMobility = prev.extra; render(); toast(e.message, true); });
+}
+
 function seg(action, cur, items) {
   return '<div class="seg" role="tablist">' + items.map(function (it) {
     return '<button role="tab" aria-selected="' + (cur === it[0]) + '" class="' + (cur === it[0] ? 'on' : '') + '" data-a="' + action + '" data-v="' + it[0] + '">' + it[1] + '</button>';
@@ -1123,10 +1217,30 @@ function homeStart() {
     h += '<div class="card stack"><div style="font-weight:600">Diseña tu rutina</div><div class="small muted">Crea tus días (Día 1 · Upper A, Día 2 · Lower A…) y la app te dirá qué toca hoy y te dejará los ejercicios listos.</div>' +
       '<button class="btn btn-primary" data-a="newRoutine">Crear mi primera rutina</button></div>';
   }
-  h += '<div class="small muted" style="margin-top:4px">' + (S.session ? 'O empieza otra sesión libre' : 'Sesión libre') + '</div>';
-  h += homeModalities();
+  h += goalCard();
   h += insightsCard();
+  h += '<button class="btn-text sm" style="align-self:center" data-a="freeSess">Entrenar sin rutina (sesión libre)</button>';
   return h;
+}
+
+function goalCard() {
+  var g = goal();
+  if (!g) return '';
+  var mob = S.user.goal === 'movilidad' || S.user.extraMobility;
+  var h = '<div class="card stack goal-card"><div class="between"><div><div class="xs muted">TU OBJETIVO</div><div style="font-weight:700;font-size:17px">' + esc(g.label) +
+    (S.user.extraMobility && S.user.goal !== 'movilidad' ? ' <span class="small muted">+ movilidad</span>' : '') + '</div></div>' +
+    '<button class="btn-text sm" data-a="nav" data-v="profile">Cambiar</button></div>';
+  h += '<div class="goal-facts"><div><b class="num">' + g.reps[0] + '–' + g.reps[1] + '</b><span>reps por serie</span></div><div><b class="num">' + fmtRest(g.rest) + '</b><span>descanso</span></div>' +
+    '<div><b class="num">RIR ' + esc(g.rir) + '</b><span>reps en reserva</span></div></div>';
+  if (g.tips && g.tips.length) h += '<div class="small muted">' + esc(g.tips[0]) + '</div>';
+  if (mob && modById('movilidad')) h += '<button class="btn btn-ghost" data-a="viewMod" data-id="movilidad">Sesión de movilidad (10–15 min)</button>';
+  return h + '</div>';
+}
+
+/** Hoja para elegir modalidad de sesión libre. */
+function modsSheet() {
+  var h = '<div class="sheet" role="dialog" aria-label="Sesión libre" data-stop="1"><div class="between"><div><h2>Sesión libre</h2><div class="small muted">Sin rutina: eliges los ejercicios sobre la marcha.</div></div><button class="btn-text" data-a="closeSheet">Cerrar</button></div>';
+  return h + '<div class="sheet-body" style="gap:8px">' + homeModalities() + '</div></div>';
 }
 
 /* ---------- Historial ---------- */
@@ -1204,7 +1318,7 @@ function weekStats(d, from, to) {
     var ex = exById(s.exercise_id);
     if (!ex) return;
     if (s.peso_kg && s.reps) vol += s.peso_kg * s.reps;
-    if (ex.metrica !== 'peso_reps' && ex.metrica !== 'reps') return;
+    if ((ex.metrica !== 'peso_reps' && ex.metrica !== 'reps') || ex.modalidad_id === 'movilidad') return;
     var g = GROUP_ALIAS[ex.grupo] || ex.grupo;
     groups[g] = (groups[g] || 0) + 1;
   });
@@ -1404,7 +1518,7 @@ function viewSession() {
     h += '<button class="ex-tab' + (S.cur === id ? ' on' : '') + (done ? ' done' : '') + '" role="tab" aria-selected="' + (S.cur === id) + '" data-a="selEx" data-id="' + esc(id) + '">' + (done ? '✓ ' : '') + esc(ex.nombre) +
       (tg ? '<span class="cnt">' + c + '/' + tg.series + '</span>' : c ? '<span class="cnt">' + c + '</span>' : '') + '</button>';
   });
-  h += '<button class="ex-tab" style="color:var(--accent);border-style:dashed" data-a="openPicker">+ Ejercicio</button></div>';
+  h += '<button class="ex-tab" style="color:var(--accent-fg);border-style:dashed" data-a="openPicker">+ Ejercicio</button></div>';
 
   var ex = S.cur ? exById(S.cur) : null;
   if (!ex) {
@@ -1538,6 +1652,27 @@ function viewProfile() {
   var h = '<div class="top"><div><div class="kicker">Perfil</div><h1>' + esc(S.user.nombre) + '</h1></div><div class="avatar">' + initials(S.user.nombre) + '</div></div>';
   h += '<div class="pad stack">';
   h += '<div class="card between"><span>Unidad de peso</span><div class="row"><button class="chip' + (unit() === 'kg' ? ' on' : '') + '" data-a="unit" data-v="kg">kg</button><button class="chip' + (unit() === 'lb' ? ' on' : '') + '" data-a="unit" data-v="lb">lb</button></div></div>';
+
+  var gk = S.user.goal || 'hipertrofia';
+  h += '<div class="card stack"><div class="between"><h2>Objetivo de entreno</h2><span class="xs muted">cambia insights y sugerencias</span></div><div class="goals">' +
+    GOAL_ORDER.filter(function (k) { return S.goals && S.goals[k]; }).map(function (k) {
+      var g = S.goals[k];
+      return '<button class="goal' + (gk === k ? ' on' : '') + '" data-a="setGoal" data-v="' + k + '" aria-pressed="' + (gk === k) + '"><b>' + esc(g.label) + '</b><span>' + esc(g.desc) + '</span></button>';
+    }).join('') + '</div>';
+  if (S.goals && S.goals[gk]) {
+    var G0 = S.goals[gk];
+    h += '<div class="small muted">' + G0.reps[0] + '–' + G0.reps[1] + ' reps · descanso ' + fmtRest(G0.rest) + ' · RIR ' + esc(G0.rir) +
+      (G0.cardioMin ? ' · cardio ' + G0.cardioMin + ' min/sem' : '') + (G0.mobilityMin ? ' · movilidad ' + G0.mobilityMin + ' min/sem' : '') + '</div>';
+  }
+  if (gk !== 'movilidad') h += '<button class="switch' + (S.user.extraMobility ? ' on' : '') + '" data-a="toggleMob" role="switch" aria-checked="' + !!S.user.extraMobility + '"><span>Sumar movilidad (45 min/semana)</span><i></i></button>';
+  if (S.routines.length) h += '<button class="btn btn-ghost" data-a="applyGoal"' + (S.busy ? ' disabled' : '') + '>Ajustar las reps de mis rutinas a este objetivo</button>';
+  h += '</div>';
+
+  var th = theme();
+  h += '<div class="card stack"><h2>Apariencia</h2><div class="swatches">' + PALETTES.map(function (p) {
+    return '<button class="swatch' + (th.palette === p[0] ? ' on' : '') + '" data-a="setPalette" data-v="' + p[0] + '" aria-pressed="' + (th.palette === p[0]) + '"><i style="background:' + p[2] + '"></i>' + p[1] + '</button>';
+  }).join('') + '</div>' + seg('setMode', th.mode, [['auto', 'Automático'], ['light', 'Claro'], ['dark', 'Oscuro']]) +
+    '<div class="xs muted">Se guarda en este dispositivo. "Automático" sigue el modo del móvil.</div></div>';
 
   var t = S.user.targets || {};
   var tf = function (id, label, v) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" class="input" inputmode="decimal" value="' + (v === null || v === undefined ? '' : esc(v)) + '" autocomplete="off"></div>'; };
@@ -1716,7 +1851,7 @@ function musclesOf(ex) {
   var n = norm(ex.nombre), tags = ex.tags || [], m = {};
   var add = function (k, w) { m[k] = Math.max(m[k] || 0, w); };
   var has = function (t) { return tags.indexOf(t) >= 0; };
-  if (has('Cardio') || ex.metrica === 'distancia_tiempo') return m;
+  if (has('Cardio') || has('Movilidad') || ex.modalidad_id === 'movilidad' || ex.metrica === 'distancia_tiempo') return m;
   if (has('Pecho')) { add('pecho', 1); if (/press|flexiones|fondos/.test(n)) { add('triceps', 0.5); add('hombros', 0.3); } }
   if (has('Espalda')) {
     add('dorsales', 1);
@@ -2412,6 +2547,7 @@ function renderOverlay() {
   else if (S.sheet === 'recipe' && S.diet.recipeId) h = recipeSheet();
   else if (S.sheet === 'body') h = bodySheet();
   else if (S.sheet === 'mod') h = modSheet();
+  else if (S.sheet === 'mods') h = modsSheet();
   if (!h) { o.innerHTML = ''; return; }
   var prevQ = document.getElementById('pick-q') || document.getElementById('food-q') || document.getElementById('slot-q');
   var focusQ = prevQ && document.activeElement === prevQ ? prevQ.id : null;
@@ -2619,7 +2755,8 @@ function addToRoutine(id) {
   var i = R.items.map(function (x) { return x.exercise_id; }).indexOf(id);
   if (i >= 0) { R.items.splice(i, 1); return false; }
   var t = ex && ex.objetivo ? ex.objetivo.match(/^(\d+)\s*[×x]\s*(.+)$/) : null;
-  R.items.push({ exercise_id: id, series: t ? Number(t[1]) : 3, objetivo: t ? t[2].trim() : '' });
+  var gr = ex && (ex.metrica === 'peso_reps' || ex.metrica === 'reps') && S.user.goal && S.user.goal !== 'hipertrofia' ? goalReps(ex) : '';
+  R.items.push({ exercise_id: id, series: t ? Number(t[1]) : 3, objetivo: gr || (t ? t[2].trim() : '') });
   return true;
 }
 
@@ -2633,7 +2770,11 @@ function tick() {
   var el = document.querySelector('[data-t="elapsed"]');
   if (el) el.textContent = fmtDur((Date.now() - new Date(S.session.inicio).getTime()) / 1000);
   var r = document.querySelector('[data-t="rest"]');
-  if (r) r.textContent = S.restStart ? ' · descanso ' + fmtDur((Date.now() - S.restStart) / 1000) : '';
+  if (r) {
+    var g = goal(), secs = S.restStart ? (Date.now() - S.restStart) / 1000 : 0;
+    r.textContent = S.restStart ? ' · descanso ' + fmtDur(secs) + (g ? ' / ' + fmtRest(g.rest) : '') : '';
+    r.className = S.restStart && g && secs > g.rest[1] ? 'warn' : 'accent';
+  }
 }
 setInterval(tick, 1000);
 setInterval(function () { if (getQueue().length) flush(); }, 15000);
@@ -2654,6 +2795,7 @@ var actions = {
   /* Inicio */
   homeTab: function (d) { S.homeTab = d.v; if (d.v === 'week') S.week.data = null; render(); },
   viewRut: function (d) { S.homeRut = d.id; S.confirm = null; render(); },
+  freeSess: function () { S.sheet = 'mods'; renderOverlay(); },
   viewMod: function (d) { S.modPrev = d.id; S.sheet = 'mod'; renderOverlay(); },
   startRut: function (d) {
     if (S.session && S.confirm !== 'rut:' + d.id) { S.confirm = 'rut:' + d.id; return render(); }
@@ -2735,6 +2877,17 @@ var actions = {
     }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
   },
   /* Dieta */
+  setGoal: function (d) { saveGoal({ objetivo_entreno: d.v }); },
+  toggleMob: function () { saveGoal({ movilidad_extra: !S.user.extraMobility }); },
+  applyGoal: function () {
+    S.busy = true; render();
+    rpc('apiApplyGoalToRoutines', S.token).then(function (r) {
+      S.routines = r.routines; S.nextRoutine = r.next; S.busy = false; render();
+      toast(r.updated + ' ejercicios ajustados a ' + goal().label.toLowerCase());
+    }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
+  },
+  setPalette: function (d) { var t = theme(); t.palette = d.v; store.set('pf_theme', t); applyTheme(); render(); },
+  setMode: function (d) { var t = theme(); t.mode = d.v; store.set('pf_theme', t); applyTheme(); render(); },
   dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; render(); },
   dietTab: function (d) { S.diet.tab = d.v; render(); window.scrollTo(0, 0); },
   dietDate: function (d) { var n = shiftDay(S.diet.date, Number(d.v)); if (n > todayKey()) return; S.diet.date = n; render(); },
@@ -2998,6 +3151,7 @@ document.addEventListener('change', function (ev) {
   }
 });
 
+applyTheme();
 boot();
 })();
 </script>
