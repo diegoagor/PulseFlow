@@ -33,8 +33,26 @@ function macrosOf_(food, gramos) {
 
 function foodsById_() {
   var by = {};
-  readRows_('foods').forEach(function (f) { by[String(f.id)] = foodOut_(f); });
+  dietCatalog_().foods.forEach(function (f) { by[f.id] = f; });
   return by;
+}
+
+/** Alimentos (todos, también inactivos, para poder calcular comidas viejas) y recetas, cacheados. */
+function dietCatalog_() {
+  return cached_('diet', 'v1', function () {
+    var foods = readRows_('foods').map(function (f) { var o = foodOut_(f); o.activo = bool_(f.activo); return o; });
+    var by = {};
+    foods.forEach(function (f) { by[f.id] = f; });
+    return { foods: foods, recipes: recipesOut_(by) };
+  });
+}
+
+/** Comidas de un usuario que caen en [desde, hasta] ('yyyy-MM-dd'); lee solo filas recientes si alcanzan. */
+function mealsBetween_(userId, desde, hasta) {
+  var match = function (m) { var k = dateKey_(m.fecha); return String(m.user_id) === String(userId) && k >= desde && k <= hasta; };
+  var rec = readRecent_('meals', 3000);
+  if (!rec.complete && rec.rows.length && dateKey_(rec.rows[0].fecha) > desde) return readRows_('meals').filter(match);
+  return rec.rows.filter(match);
 }
 
 function recipesOut_(foods) {
@@ -58,20 +76,24 @@ function recipesOut_(foods) {
 }
 
 /** Catálogo de dieta: alimentos, recetas y objetivos. Siembra el catálogo inicial la primera vez. */
-function apiDietBootstrap(token) {
+function apiDietBootstrap(token, fecha) {
   var user = requireUser_(token);
   ensureNutritionSeed_();
-  var foods = foodsById_();
-  var list = readRows_('foods').filter(function (f) { return bool_(f.activo); }).map(foodOut_)
+  var cat = dietCatalog_();
+  var foods = {};
+  cat.foods.forEach(function (f) { foods[f.id] = f; });
+  var list = cat.foods.filter(function (f) { return f.activo; })
     .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
-  // Alimentos que más usas, para tenerlos a mano.
-  var count = {};
-  readRows_('meals').forEach(function (m) {
-    if (String(m.user_id) === String(user.id) && m.alimento_id) count[String(m.alimento_id)] = (count[String(m.alimento_id)] || 0) + 1;
+  // Alimentos que más usas en los últimos 60 días, para tenerlos a mano.
+  var count = {}, hoy = dateKey_(new Date());
+  mealsBetween_(user.id, dateKey_(new Date(Date.now() - 60 * 86400000)), hoy).forEach(function (m) {
+    if (m.alimento_id) count[String(m.alimento_id)] = (count[String(m.alimento_id)] || 0) + 1;
   });
   var frequent = Object.keys(count).filter(function (id) { return foods[id]; })
     .sort(function (a, b) { return count[b] - count[a]; }).slice(0, 8);
-  return { foods: list, recipes: recipesOut_(foods), frequent: frequent, targets: targetsOf_(user), mealTypes: MEAL_TYPES };
+  var out = { foods: list, recipes: cat.recipes, frequent: frequent, targets: targetsOf_(user), mealTypes: MEAL_TYPES };
+  if (fecha) out.day = dietDay_(user, fecha); // así Dieta abre con una sola llamada
+  return out;
 }
 
 function mealOut_(m) {
@@ -94,9 +116,12 @@ function sumMeals_(list) {
 
 /** Comidas de un día (fecha 'yyyy-MM-dd') con totales. */
 function apiDietDay(token, fecha) {
-  var user = requireUser_(token);
+  return dietDay_(requireUser_(token), fecha);
+}
+
+function dietDay_(user, fecha) {
   var day = dateKey_(fecha) || dateKey_(new Date());
-  var list = readRows_('meals').filter(function (m) { return String(m.user_id) === String(user.id) && dateKey_(m.fecha) === day; }).map(mealOut_);
+  var list = mealsBetween_(user.id, day, day).map(mealOut_);
   return { fecha: day, meals: list, totals: sumMeals_(list) };
 }
 
@@ -126,7 +151,7 @@ function apiAddMeals(token, lines) {
       var m = macrosOf_(f, g);
       Object.assign(row, { alimento_id: f.id, descripcion: f.nombre + (f.marca ? ' (' + f.marca + ')' : ''), gramos: g, kcal: m.kcal, proteina_g: m.p, carbs_g: m.c, grasas_g: m.g });
     } else if (l.receta_id) {
-      recipes = recipes || recipesOut_(foods);
+      recipes = recipes || dietCatalog_().recipes;
       var r = recipes.filter(function (x) { return x.id === String(l.receta_id); })[0];
       if (!r) throw new Error('Receta no encontrada.');
       var k = clean_(l.raciones || 1, 0.25, 10, 2);
@@ -145,7 +170,8 @@ function apiAddMeals(token, lines) {
     var seen = recentIds_('meals', 1000);
     appendRows_('meals', rows.filter(function (r) { return !seen[r.id]; }));
   });
-  return { saved: rows.map(function (r) { return r.id; }) };
+  // Devuelve el día ya actualizado: la app no necesita otra llamada para recargarlo.
+  return { saved: rows.map(function (r) { return r.id; }), day: dietDay_(user, rows[0].fecha) };
 }
 
 function apiDeleteMeal(token, id) {
@@ -154,7 +180,7 @@ function apiDeleteMeal(token, id) {
   if (!m) return { ok: true };
   if (String(m.user_id) !== String(user.id)) throw new Error('No puedes borrar comidas de otro usuario.');
   withLock_(function () { deleteById_('meals', id); });
-  return { ok: true };
+  return { ok: true, day: dietDay_(user, m.fecha) };
 }
 
 /** Totales por día de los últimos `days` días (incluido hoy). */
@@ -166,8 +192,7 @@ function apiDietHistory(token, days) {
   for (var i = days - 1; i >= 0; i--) keys.push(Utilities.formatDate(new Date(Date.now() - i * 86400000), tz, 'yyyy-MM-dd'));
   var by = {};
   keys.forEach(function (k) { by[k] = []; });
-  readRows_('meals').forEach(function (m) {
-    if (String(m.user_id) !== String(user.id)) return;
+  mealsBetween_(user.id, keys[0], keys[keys.length - 1]).forEach(function (m) {
     var k = dateKey_(m.fecha);
     if (by[k]) by[k].push(mealOut_(m));
   });
@@ -232,6 +257,7 @@ function apiSaveRecipe(token, data) {
       appendRows_('recipes', [Object.assign({ id: id, creado_por: user.id, creado: new Date(), activo: true }, base)]);
     }
     appendRows_('recipeItems', items.map(function (it) { return Object.assign({ id: uuid_(), receta_id: id }, it); }));
+    bumpCache_('diet');
     return { id: id, recipes: recipesOut_(foods) };
   });
 }

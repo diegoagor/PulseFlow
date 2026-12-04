@@ -9,6 +9,9 @@
  * reordenar columnas o agregar columnas nuevas en el Sheet sin romper nada.
  * No cambies los nombres de las columnas listadas aquí.
  */
+/** Cambia en cada versión publicada: invalida la caché del servidor de la versión anterior. */
+var CODE_VERSION = 'f29908aa7e';
+
 var SHEETS = {
   users: {
     name: 'Usuarios',
@@ -134,6 +137,7 @@ function db_() {
 }
 
 var checkedHeaders_ = {};
+var headerCache_ = {}; // encabezados por pestaña, válidos durante una ejecución
 
 /**
  * Devuelve la pestaña; si no existe, la crea con sus encabezados.
@@ -151,7 +155,10 @@ function sheet_(key) {
   } else if (!checkedHeaders_[key]) {
     var hs = headers_(sh);
     var missing = def.headers.filter(function (h) { return hs.indexOf(h) < 0; });
-    if (missing.length && hs.length) sh.getRange(1, hs.length + 1, 1, missing.length).setValues([missing]);
+    if (missing.length && hs.length) {
+      sh.getRange(1, hs.length + 1, 1, missing.length).setValues([missing]);
+      delete headerCache_[def.name];
+    }
   }
   checkedHeaders_[key] = true;
   return sh;
@@ -159,9 +166,13 @@ function sheet_(key) {
 
 /** Devuelve los encabezados reales de la pestaña (fila 1). */
 function headers_(sh) {
+  var name = sh.getName();
+  if (headerCache_[name]) return headerCache_[name];
   var lastCol = sh.getLastColumn();
   if (lastCol < 1) return [];
-  return sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  var hs = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) { return String(h).trim(); });
+  headerCache_[name] = hs;
+  return hs;
 }
 
 /** Lee todas las filas como objetos {columna: valor}. */
@@ -182,6 +193,52 @@ function readRows_(key) {
   return out;
 }
 
+/**
+ * Lee solo las últimas n filas (las más recientes, porque las filas se agregan al final).
+ * Devuelve { rows, complete } — complete = true si se leyó la pestaña entera.
+ */
+function readRecent_(key, n) {
+  var sh = sheet_(key);
+  var last = sh.getLastRow();
+  if (last < 2) return { rows: [], complete: true };
+  var hs = headers_(sh);
+  var start = Math.max(2, last - n + 1);
+  var values = sh.getRange(start, 1, last - start + 1, hs.length).getValues();
+  var out = [];
+  for (var r = 0; r < values.length; r++) {
+    var row = values[r];
+    if (row.join('') === '') continue;
+    var o = { _row: start + r };
+    for (var c = 0; c < hs.length; c++) if (hs[c]) o[hs[c]] = row[c];
+    out.push(o);
+  }
+  return { rows: out, complete: start === 2 };
+}
+
+/**
+ * Caché del servidor (CacheService) para lo que casi no cambia: catálogo y usuarios.
+ * Cada grupo tiene una versión; al escribir se sube la versión y la caché vieja deja de usarse.
+ * Si editas esas pestañas a mano en el Sheet, la app lo ve como mucho a los 10 minutos.
+ */
+var CACHE_TTL = 600;
+function cacheVer_(group) {
+  return CacheService.getScriptCache().get('ver:' + group) || '0';
+}
+function bumpCache_(group) {
+  // Uuid y no Date.now(): dos escrituras en el mismo milisegundo darían la misma versión.
+  CacheService.getScriptCache().put('ver:' + group, Utilities.getUuid(), 21600);
+}
+function cached_(group, key, fn) {
+  var cache = CacheService.getScriptCache();
+  var k = group + ':' + CODE_VERSION + ':' + cacheVer_(group) + ':' + key;
+  var hit = cache.get(k);
+  if (hit) return JSON.parse(hit);
+  var val = fn();
+  var s = JSON.stringify(val);
+  if (s.length < 95000) cache.put(k, s, CACHE_TTL); // límite de CacheService: 100 KB por clave
+  return val;
+}
+
 /** Agrega filas al final. Llamar SIEMPRE dentro de withLock_(). */
 function appendRows_(key, objs) {
   if (!objs.length) return;
@@ -191,6 +248,7 @@ function appendRows_(key, objs) {
     return hs.map(function (h) { return o[h] === undefined || o[h] === null ? '' : o[h]; });
   });
   sh.getRange(sh.getLastRow() + 1, 1, rows.length, hs.length).setValues(rows);
+  touched_(key);
 }
 
 /** Busca la fila por id y aplica los campos de patch. Llamar dentro de withLock_(). */
@@ -207,6 +265,7 @@ function updateById_(key, id, patch) {
         var c = hs.indexOf(k);
         if (c >= 0) sh.getRange(i + 2, c + 1).setValue(patch[k]);
       });
+      touched_(key);
       return true;
     }
   }
@@ -222,7 +281,7 @@ function deleteById_(key, id) {
   if (last < 2) return false;
   var ids = sh.getRange(2, idCol, last - 1, 1).getValues();
   for (var i = ids.length - 1; i >= 0; i--) {
-    if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 2); return true; }
+    if (String(ids[i][0]) === String(id)) { sh.deleteRow(i + 2); touched_(key); return true; }
   }
   return false;
 }
@@ -270,6 +329,10 @@ function recentIds_(key, n) {
   vals.forEach(function (v) { seen[String(v[0])] = true; });
   return seen;
 }
+
+var CACHE_GROUP = { users: 'users', modalities: 'cat', exercises: 'cat', foods: 'diet', recipes: 'diet', recipeItems: 'diet' };
+/** Las escrituras en pestañas cacheadas invalidan su caché. */
+function touched_(key) { if (CACHE_GROUP[key]) bumpCache_(CACHE_GROUP[key]); }
 
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
@@ -635,7 +698,10 @@ function requireUser_(token) {
 }
 
 function findUser_(id) {
-  var rows = readRows_('users');
+  // Cada llamada de la app verifica el usuario: se cachea la pestaña Usuarios.
+  var rows = cached_('users', 'all', function () {
+    return readRows_('users').map(function (u) { var o = Object.assign({}, u); delete o._row; return o; });
+  });
   for (var i = 0; i < rows.length; i++) if (String(rows[i].id) === String(id)) return rows[i];
   return null;
 }
@@ -780,13 +846,9 @@ function sessionOut_(s) {
 /** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
 function apiBootstrap(token) {
   var user = requireUser_(token);
-  var modalities = readRows_('modalities')
-    .filter(function (m) { return bool_(m.activo); })
-    .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
-    .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; });
-  var exercises = readRows_('exercises')
-    .filter(function (e) { return bool_(e.activo); })
-    .map(exerciseOut_);
+  ensureCatalog_();
+  var cat = catalog_();
+  var modalities = cat.modalities, exercises = cat.exercises;
 
   var open = null;
   var mySessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
@@ -797,9 +859,9 @@ function apiBootstrap(token) {
   // Una sesión abierta hace más de 18 h se considera abandonada.
   if (open && Date.now() - new Date(open.inicio).getTime() > 18 * 3600000) open = null;
 
-  // Una sola lectura de Series: series de la sesión abierta y ejercicios recientes.
+  // Una sola lectura de las últimas filas de Series: series de la sesión abierta y ejercicios recientes.
   var sets = [], lastUse = {};
-  readRows_('sets').forEach(function (s) {
+  readRecent_('sets', 3000).rows.forEach(function (s) {
     if (String(s.user_id) !== String(user.id)) return;
     if (open && String(s.session_id) === String(open.id)) sets.push(setOut_(s));
     var t = new Date(s.ts).getTime() || 0, id = String(s.exercise_id);
@@ -807,17 +869,32 @@ function apiBootstrap(token) {
   });
   var recent = Object.keys(lastUse).sort(function (a, b) { return lastUse[b] - lastUse[a]; }).slice(0, 30);
   ensureDailyTrigger_();
-  ensureCatalog_();
-  var insights = [];
-  try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
+  // Los insights NO se calculan al abrir: se devuelven los últimos guardados y,
+  // si no son de hoy, la app pide recalcularlos en segundo plano (apiEnsureInsights).
+  var ins = { list: [], fresh: true };
+  try { ins = insightsCached_(user); } catch (e) { Logger.log('insights: ' + e); }
+  var insights = ins.list;
   var routines = routinesFor_(user.id);
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
     routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
     weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(), plans: plansPublic_(exercises),
-    session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
+    session: open ? sessionOut_(open) : null, sets: sets, insights: insights, insightsFresh: ins.fresh, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
+}
+
+/** Modalidades y ejercicios activos (cacheados). */
+function catalog_() {
+  return cached_('cat', 'v1', function () {
+    return {
+      modalities: readRows_('modalities')
+        .filter(function (m) { return bool_(m.activo); })
+        .sort(function (a, b) { return (num_(a.orden) || 0) - (num_(b.orden) || 0); })
+        .map(function (m) { return { id: String(m.id), nombre: String(m.nombre), metrica_default: String(m.metrica_default || 'peso_reps') }; }),
+      exercises: readRows_('exercises').filter(function (e) { return bool_(e.activo); }).map(exerciseOut_)
+    };
+  });
 }
 
 function apiStartSession(token, modalidadId, rutinaId) {
@@ -869,10 +946,14 @@ function lastSets_(userId, exerciseId, currentSessionId) {
   var hit = cache.get(key);
   if (hit) return JSON.parse(hit);
 
-  var mine = readRows_('sets').filter(function (s) {
+  var match = function (s) {
     return String(s.user_id) === String(userId) && String(s.exercise_id) === String(exerciseId) &&
       String(s.session_id) !== String(currentSessionId || '');
-  });
+  };
+  // Primero en las filas recientes; solo si ahí no está, se lee toda la pestaña.
+  var rec = readRecent_('sets', 3000);
+  var mine = rec.rows.filter(match);
+  if (!mine.length && !rec.complete) mine = readRows_('sets').filter(match);
   var result = { fecha: null, sets: [] };
   if (mine.length) {
     var latest = mine.reduce(function (a, b) { return new Date(b.ts) > new Date(a.ts) ? b : a; });
@@ -1006,7 +1087,10 @@ function apiHistory(token, days) {
     if (String(s.user_id) === String(user.id)) sessions[String(s.id)] = sessionOut_(s);
   });
   var sets = [], used = {};
-  readRows_('sets').forEach(function (s) {
+  // Con un periodo acotado alcanza con las filas recientes (si cubren el periodo).
+  var rec = days ? readRecent_('sets', 5000) : { rows: readRows_('sets'), complete: true };
+  if (!rec.complete && rec.rows.length && new Date(rec.rows[0].ts).getTime() > from) rec = { rows: readRows_('sets'), complete: true };
+  rec.rows.forEach(function (s) {
     if (String(s.user_id) !== String(user.id)) return;
     if ((new Date(s.ts).getTime() || 0) < from) return;
     var o = setOut_(s);
@@ -1541,8 +1625,26 @@ function macrosOf_(food, gramos) {
 
 function foodsById_() {
   var by = {};
-  readRows_('foods').forEach(function (f) { by[String(f.id)] = foodOut_(f); });
+  dietCatalog_().foods.forEach(function (f) { by[f.id] = f; });
   return by;
+}
+
+/** Alimentos (todos, también inactivos, para poder calcular comidas viejas) y recetas, cacheados. */
+function dietCatalog_() {
+  return cached_('diet', 'v1', function () {
+    var foods = readRows_('foods').map(function (f) { var o = foodOut_(f); o.activo = bool_(f.activo); return o; });
+    var by = {};
+    foods.forEach(function (f) { by[f.id] = f; });
+    return { foods: foods, recipes: recipesOut_(by) };
+  });
+}
+
+/** Comidas de un usuario que caen en [desde, hasta] ('yyyy-MM-dd'); lee solo filas recientes si alcanzan. */
+function mealsBetween_(userId, desde, hasta) {
+  var match = function (m) { var k = dateKey_(m.fecha); return String(m.user_id) === String(userId) && k >= desde && k <= hasta; };
+  var rec = readRecent_('meals', 3000);
+  if (!rec.complete && rec.rows.length && dateKey_(rec.rows[0].fecha) > desde) return readRows_('meals').filter(match);
+  return rec.rows.filter(match);
 }
 
 function recipesOut_(foods) {
@@ -1566,20 +1668,24 @@ function recipesOut_(foods) {
 }
 
 /** Catálogo de dieta: alimentos, recetas y objetivos. Siembra el catálogo inicial la primera vez. */
-function apiDietBootstrap(token) {
+function apiDietBootstrap(token, fecha) {
   var user = requireUser_(token);
   ensureNutritionSeed_();
-  var foods = foodsById_();
-  var list = readRows_('foods').filter(function (f) { return bool_(f.activo); }).map(foodOut_)
+  var cat = dietCatalog_();
+  var foods = {};
+  cat.foods.forEach(function (f) { foods[f.id] = f; });
+  var list = cat.foods.filter(function (f) { return f.activo; })
     .sort(function (a, b) { return a.nombre.localeCompare(b.nombre, 'es'); });
-  // Alimentos que más usas, para tenerlos a mano.
-  var count = {};
-  readRows_('meals').forEach(function (m) {
-    if (String(m.user_id) === String(user.id) && m.alimento_id) count[String(m.alimento_id)] = (count[String(m.alimento_id)] || 0) + 1;
+  // Alimentos que más usas en los últimos 60 días, para tenerlos a mano.
+  var count = {}, hoy = dateKey_(new Date());
+  mealsBetween_(user.id, dateKey_(new Date(Date.now() - 60 * 86400000)), hoy).forEach(function (m) {
+    if (m.alimento_id) count[String(m.alimento_id)] = (count[String(m.alimento_id)] || 0) + 1;
   });
   var frequent = Object.keys(count).filter(function (id) { return foods[id]; })
     .sort(function (a, b) { return count[b] - count[a]; }).slice(0, 8);
-  return { foods: list, recipes: recipesOut_(foods), frequent: frequent, targets: targetsOf_(user), mealTypes: MEAL_TYPES };
+  var out = { foods: list, recipes: cat.recipes, frequent: frequent, targets: targetsOf_(user), mealTypes: MEAL_TYPES };
+  if (fecha) out.day = dietDay_(user, fecha); // así Dieta abre con una sola llamada
+  return out;
 }
 
 function mealOut_(m) {
@@ -1602,9 +1708,12 @@ function sumMeals_(list) {
 
 /** Comidas de un día (fecha 'yyyy-MM-dd') con totales. */
 function apiDietDay(token, fecha) {
-  var user = requireUser_(token);
+  return dietDay_(requireUser_(token), fecha);
+}
+
+function dietDay_(user, fecha) {
   var day = dateKey_(fecha) || dateKey_(new Date());
-  var list = readRows_('meals').filter(function (m) { return String(m.user_id) === String(user.id) && dateKey_(m.fecha) === day; }).map(mealOut_);
+  var list = mealsBetween_(user.id, day, day).map(mealOut_);
   return { fecha: day, meals: list, totals: sumMeals_(list) };
 }
 
@@ -1634,7 +1743,7 @@ function apiAddMeals(token, lines) {
       var m = macrosOf_(f, g);
       Object.assign(row, { alimento_id: f.id, descripcion: f.nombre + (f.marca ? ' (' + f.marca + ')' : ''), gramos: g, kcal: m.kcal, proteina_g: m.p, carbs_g: m.c, grasas_g: m.g });
     } else if (l.receta_id) {
-      recipes = recipes || recipesOut_(foods);
+      recipes = recipes || dietCatalog_().recipes;
       var r = recipes.filter(function (x) { return x.id === String(l.receta_id); })[0];
       if (!r) throw new Error('Receta no encontrada.');
       var k = clean_(l.raciones || 1, 0.25, 10, 2);
@@ -1653,7 +1762,8 @@ function apiAddMeals(token, lines) {
     var seen = recentIds_('meals', 1000);
     appendRows_('meals', rows.filter(function (r) { return !seen[r.id]; }));
   });
-  return { saved: rows.map(function (r) { return r.id; }) };
+  // Devuelve el día ya actualizado: la app no necesita otra llamada para recargarlo.
+  return { saved: rows.map(function (r) { return r.id; }), day: dietDay_(user, rows[0].fecha) };
 }
 
 function apiDeleteMeal(token, id) {
@@ -1662,7 +1772,7 @@ function apiDeleteMeal(token, id) {
   if (!m) return { ok: true };
   if (String(m.user_id) !== String(user.id)) throw new Error('No puedes borrar comidas de otro usuario.');
   withLock_(function () { deleteById_('meals', id); });
-  return { ok: true };
+  return { ok: true, day: dietDay_(user, m.fecha) };
 }
 
 /** Totales por día de los últimos `days` días (incluido hoy). */
@@ -1674,8 +1784,7 @@ function apiDietHistory(token, days) {
   for (var i = days - 1; i >= 0; i--) keys.push(Utilities.formatDate(new Date(Date.now() - i * 86400000), tz, 'yyyy-MM-dd'));
   var by = {};
   keys.forEach(function (k) { by[k] = []; });
-  readRows_('meals').forEach(function (m) {
-    if (String(m.user_id) !== String(user.id)) return;
+  mealsBetween_(user.id, keys[0], keys[keys.length - 1]).forEach(function (m) {
     var k = dateKey_(m.fecha);
     if (by[k]) by[k].push(mealOut_(m));
   });
@@ -1740,6 +1849,7 @@ function apiSaveRecipe(token, data) {
       appendRows_('recipes', [Object.assign({ id: id, creado_por: user.id, creado: new Date(), activo: true }, base)]);
     }
     appendRows_('recipeItems', items.map(function (it) { return Object.assign({ id: uuid_(), receta_id: id }, it); }));
+    bumpCache_('diet');
     return { id: id, recipes: recipesOut_(foods) };
   });
 }
@@ -2114,13 +2224,16 @@ function dailyInsights() {
 /** Instala el activador diario (05:00) si no existe. Es seguro llamarlo muchas veces. */
 function ensureDailyTrigger_() {
   var props = PropertiesService.getScriptProperties();
-  if (props.getProperty('DAILY_TRIGGER') === 'ok') return;
+  var st = props.getProperty('DAILY_TRIGGER');
+  var today = dayKey_(new Date());
+  if (st === 'ok' || st === 'fail:' + today) return; // si falló, se reintenta como mucho una vez al día
   try {
     var exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyInsights'; });
     if (!exists) ScriptApp.newTrigger('dailyInsights').timeBased().everyDays(1).atHour(5).create();
     props.setProperty('DAILY_TRIGGER', 'ok');
   } catch (e) {
-    // Sin permiso para crear activadores: los insights se calculan igual al abrir la app.
+    // Sin permiso para crear activadores (ver README): los insights se calculan al abrir la app.
+    props.setProperty('DAILY_TRIGGER', 'fail:' + today);
   }
 }
 
@@ -2141,6 +2254,25 @@ function insightsFor_(user) {
       detalle: String(r.detalle), valor: num_(r.valor), orden: num_(r.orden) || 0
     };
   }).sort(function (a, b) { return a.orden - b.orden; });
+}
+
+function insightOut_(r) {
+  return { tipo: String(r.tipo), ref: String(r.ref), nivel: String(r.nivel), titulo: String(r.titulo),
+    detalle: String(r.detalle), valor: num_(r.valor), orden: num_(r.orden) || 0 };
+}
+
+/** Los últimos insights guardados del usuario, sin calcular nada. fresh = son de hoy. */
+function insightsCached_(user) {
+  var rows = readRows_('insights').filter(function (r) { return String(r.user_id) === String(user.id); });
+  var today = dayKey_(new Date());
+  return { list: rows.map(insightOut_).sort(function (a, b) { return a.orden - b.orden; }),
+    fresh: rows.length > 0 && rows.every(function (r) { return dayKey_(r.fecha) === today; }) };
+}
+
+/** Calcula los de hoy solo si faltan (la app lo llama en segundo plano tras abrir). */
+function apiEnsureInsights(token) {
+  var user = requireUser_(token);
+  return insightsFor_(user);
 }
 
 function apiRefreshInsights(token) {
@@ -2175,7 +2307,8 @@ function generateInsightsFor_(user, now) {
 function computeInsights_(user, now) {
   var exById = {};
   readRows_('exercises').forEach(function (e) { exById[String(e.id)] = exerciseOut_(e); });
-  var sets = readRows_('sets').filter(function (s) { return String(s.user_id) === String(user.id); }).map(setOut_);
+  // Los insights miran como mucho ~4 semanas atrás: alcanzan las filas recientes.
+  var sets = readRecent_('sets', 5000).rows.filter(function (s) { return String(s.user_id) === String(user.id); }).map(setOut_);
   var inbody = readRows_('inbody').filter(function (r) { return norm_(r.usuario) === norm_(user.nombre); });
   // Reps que pusiste en tus rutinas: mandan sobre el objetivo genérico.
   var routineReps = {};
@@ -2186,10 +2319,9 @@ function computeInsights_(user, now) {
   var t = targetsOf_(user), protein = null;
   if (t.proteina_g) {
     var byDay = {}, from = dateKey_(new Date(now.getTime() - 7 * 86400000));
-    readRows_('meals').forEach(function (m) {
-      if (String(m.user_id) !== String(user.id)) return;
+    mealsBetween_(user.id, from, dateKey_(now)).forEach(function (m) {
       var k = dateKey_(m.fecha);
-      if (k > from && k <= dateKey_(now)) byDay[k] = (byDay[k] || 0) + (num_(m.proteina_g) || 0);
+      if (k > from) byDay[k] = (byDay[k] || 0) + (num_(m.proteina_g) || 0);
     });
     var days = Object.keys(byDay);
     if (days.length >= 3) protein = { avg: days.reduce(function (a, k) { return a + byDay[k]; }, 0) / days.length, target: t.proteina_g, days: days.length };

@@ -21,16 +21,27 @@ function buildPage() {
       const p = new Proxy({}, { get(_, name) {
         if (name === 'withSuccessHandler') return (f) => { ok = f; return p; };
         if (name === 'withFailureHandler') return (f) => { fail = f; return p; };
+        const delay = name === 'apiBootstrap' && localStorage.getItem('__slow') ? Number(localStorage.getItem('__slow')) : 20;
         return (...args) => setTimeout(() => {
           let r;
           try { r = window[name](...args); } catch (e) { return fail(e); }
           ok(JSON.parse(JSON.stringify(r === undefined ? null : r)));
-        }, 20);
+        }, delay);
       } });
       return p;
     } } };`;
   const head = '<script>' + fs.readFileSync(path.join(__dirname, 'gas-mocks.js'), 'utf8') + '</script>' +
-    '<script>' + gs + '\nsetup(); __props.ANTHROPIC_API_KEY = "test";' + runMock + '</script>';
+    '<script>' + gs + `
+      // Para probar recargas: si se guardó la "base de datos" simulada, se restaura.
+      (function () {
+        var db = localStorage.getItem('__mockdb');
+        if (!db) return;
+        db = JSON.parse(db);
+        Object.assign(__props, db.props);
+        __SS.sheets = [];
+        db.sheets.forEach(function (x) { var sh = __SS.insertSheet(x.name); sh.data = x.data; });
+      })();
+      setup(); __props.ANTHROPIC_API_KEY = "test";` + runMock + '</script>';
   return src('Index.html')
     .replace("<?!= include('Styles'); ?>", src('Styles.html').replace(/<link[^>]*fonts[^>]*>/g, '') + head)
     .replace("<?!= include('App'); ?>", src('App.html'));
@@ -488,6 +499,33 @@ function buildPage() {
   await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
   await page.waitForSelector('text=Desayuno');
   await shot('34-claro-coral-dieta');
+  // 27b. Abrir con el servidor lento: se pinta al instante con lo guardado y luego se actualiza
+  await page.click('[data-a="nav"][data-v="train"] >> nth=0');
+  await page.click('[data-a="homeTab"][data-v="start"]');
+  await page.waitForSelector('.goal-card');
+  await page.evaluate(() => {
+    localStorage.setItem('__mockdb', JSON.stringify({ props: __props, sheets: __SS.sheets.map((x) => ({ name: x.name, data: x.data })) }));
+    localStorage.setItem('__slow', '2500');
+    localStorage.removeItem('pf_perf');
+  });
+  await page.reload();
+  const t0 = Date.now();
+  await page.waitForSelector('.goal-card', { timeout: 1500 });
+  const firstPaint = Date.now() - t0;
+  assert.ok(firstPaint < 1500, 'pinta desde lo guardado sin esperar al servidor (' + firstPaint + ' ms)');
+  await page.waitForFunction(() => (JSON.parse(localStorage.getItem('pf_perf')) || []).some((x) => x.f === 'apiBootstrap'), null, { timeout: 6000 });
+  assert.ok(await page.locator('.goal-card').count() === 1, 'sigue en Iniciar tras actualizar');
+  await page.evaluate(() => { localStorage.removeItem('__slow'); });
+  await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
+  await page.waitForSelector('text=Desayuno');
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.waitForSelector('text=Rendimiento');
+  const perfRows = await page.locator('.card:has-text("Rendimiento") tbody tr').allTextContents();
+  assert.ok(perfRows.some((r) => /Abrir \(servidor\)/.test(r)) && perfRows.some((r) => /arranque \(guardado\)/.test(r)), perfRows.join(' | '));
+  await page.locator('text=Rendimiento').scrollIntoViewIfNeeded();
+  await shot('37-rendimiento');
+  await page.evaluate(() => localStorage.removeItem('__mockdb'));
+
   // 28. Usuario nuevo: ve los planes y adopta uno
   await page.evaluate(() => { localStorage.setItem('pf_theme', JSON.stringify({ palette: 'lima', mode: 'dark' })); document.documentElement.setAttribute('data-mode', 'dark'); document.documentElement.setAttribute('data-theme', 'lima'); });
   await page.click('[data-a="nav"][data-v="profile"] >> nth=0');

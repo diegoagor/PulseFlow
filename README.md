@@ -239,6 +239,16 @@ El workflow `.github/workflows/ci.yml` corre las pruebas en cada push. Si ademá
 
 Sin estos secrets, el job de deploy se omite.
 
+## Velocidad
+
+- **Abre al instante:** la app pinta lo último que viste (guardado en el móvil) y se actualiza en segundo plano. Lo mismo con el catálogo de Dieta.
+- **Los insights no frenan la apertura:** se muestran los últimos guardados y, si no son de hoy, se recalculan después. El activador de las 05:00 los deja listos; si Google no te pidió el permiso, ejecuta `dailyInsights` una vez desde el editor.
+- **Caché del servidor** (10 min) para Usuarios, Modalidades, Ejercicios, Alimentos y Recetas; se invalida sola al escribir desde la app. Si editas esas pestañas a mano, la app lo ve como mucho a los 10 minutos.
+- **Lecturas parciales:** de `Series` y `Comidas` se leen solo las filas recientes (las filas nuevas van al final); si no alcanzan, se lee todo.
+- **Una llamada por acción** en Dieta (abrir trae catálogo + día; registrar y borrar devuelven el día).
+- **Tipografía del sistema** (San Francisco en el iPhone): nada que descargar.
+- **Perfil → Rendimiento:** mediana y p90 de cada acción medidos en tu móvil.
+
 ## Icono en el iPhone
 
 Apps Script sirve la app dentro de una página de Google, así que iOS no ve nuestro icono. Por eso hay una página puente en `docs/` (GitHub Pages) con el icono "PF" y el nombre PulseFlow:

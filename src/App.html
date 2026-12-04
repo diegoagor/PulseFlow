@@ -61,10 +61,21 @@ function uuid() {
   });
 }
 
+/* ---------- Medición de tiempos (en este dispositivo, últimas 300 llamadas) ---------- */
+var T0 = Date.now();
+function perfLog(fn, ms) {
+  var a = store.get('pf_perf') || [];
+  a.push({ f: fn, ms: Math.round(ms), t: Date.now() });
+  if (a.length > 300) a = a.slice(-300);
+  store.set('pf_perf', a);
+}
+
 function rpc(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
+  var t = Date.now();
   return new Promise(function (resolve, reject) {
-    var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (err) {
+    var ok = function (r) { perfLog(fn, Date.now() - t); resolve(r); };
+    var runner = google.script.run.withSuccessHandler(ok).withFailureHandler(function (err) {
       var msg = (err && err.message) || String(err);
       msg = msg.replace(/^(Exception|Error|ScriptError):\s*/i, '');
       if (msg.indexOf('AUTH:') >= 0) {
@@ -354,17 +365,30 @@ function markSaved(ids) {
 /* ============================================================
    Acciones
    ============================================================ */
+function bootKey() { return 'pf_boot_' + (S.user ? S.user.id : ''); }
+
 function boot() {
   S.token = store.get('pf_token');
   S.user = store.get('pf_user');
   if (!S.token) return showLogin();
-  S.view = 'boot'; render();
-  rpc('apiBootstrap', S.token).then(applyBootstrap).catch(function (e) {
-    if (S.token) { S.view = 'home'; render(); toast(e.message, true); }
+  // Abre al instante con lo último que se vio en este móvil y actualiza en segundo plano.
+  var cached = S.user ? store.get(bootKey()) : null;
+  if (cached) {
+    try { applyBootstrap(cached, { fromCache: true }); perfLog('arranque (guardado)', Date.now() - T0); } catch (e) { cached = null; }
+  }
+  if (!cached) { S.view = 'boot'; render(); }
+  rpc('apiBootstrap', S.token).then(function (d) {
+    applyBootstrap(d, { refresh: !!cached });
+    perfLog('arranque (servidor)', Date.now() - T0);
+  }).catch(function (e) {
+    if (S.token) { if (S.view === 'boot') S.view = 'home'; render(); toast(e.message, true); }
   });
 }
 
-function applyBootstrap(d) {
+function applyBootstrap(d, opts) {
+  opts = opts || {};
+  var prevView = S.view, prevCur = S.cur, prevSession = S.session ? S.session.id : null;
+  if (!opts.fromCache) store.set('pf_boot_' + d.user.id, d);
   S.user = d.user; store.set('pf_user', d.user);
   S.modalities = d.modalities; S.exercises = d.exercises; S.aiEnabled = d.aiEnabled;
   S.insights = d.insights || [];
@@ -387,13 +411,24 @@ function applyBootstrap(d) {
     stored.concat(S.sets.map(function (s) { return s.exercise_id; })).forEach(function (id) {
       if (exById(id) && S.sessionEx.indexOf(id) < 0) S.sessionEx.push(id);
     });
-    S.view = 'session';
-    if (S.sessionEx.length) selectExercise(S.sessionEx[S.sessionEx.length - 1], true);
-  } else {
+    var keepView = opts.refresh && prevSession === S.session.id && prevView !== 'boot';
+    if (!keepView) {
+      S.view = 'session';
+      if (S.sessionEx.length) selectExercise(S.sessionEx[S.sessionEx.length - 1], true);
+    } else if (prevCur && S.sessionEx.indexOf(prevCur) >= 0) {
+      S.cur = prevCur; // no le cambia el ejercicio a quien ya está registrando
+    }
+  } else if (!(opts.refresh && ['diet', 'progress', 'profile', 'routine', 'home'].indexOf(prevView) >= 0)) {
     S.view = 'home';
   }
+  if (S.view === 'session' && !S.session) S.view = 'home';
   render();
+  if (opts.fromCache) return;
   flush();
+  // Insights de hoy: si aún no están, se calculan después de abrir, sin hacer esperar.
+  if (d.insightsFresh === false) {
+    rpc('apiEnsureInsights', S.token).then(function (r) { S.insights = r || []; render(); }).catch(function () {});
+  }
 }
 
 function showLogin() {
@@ -409,10 +444,11 @@ function afterLogin(r) {
   S.token = r.token; S.user = r.user;
   store.set('pf_token', r.token); store.set('pf_user', r.user);
   S.login.creating = false; S.kp = null; S.view = 'boot'; render();
-  return rpc('apiBootstrap', S.token).then(applyBootstrap);
+  return rpc('apiBootstrap', S.token).then(function (d) { applyBootstrap(d); });
 }
 
 function logout(silent) {
+  if (S.user) { store.del('pf_boot_' + S.user.id); store.del('pf_diet_' + S.user.id); }
   store.del('pf_token'); store.del('pf_user');
   S.token = null; S.user = null; S.session = null; S.sets = []; S.cur = null; S.form = null;
   S.sheet = null; S.kp = null; S.review = null;
@@ -553,6 +589,7 @@ function validForm(ex, f) {
 }
 
 function enqueue(sets) {
+  S.prog.dirty = true; S.week.data = null; S.hist.data = null;
   var q = getQueue();
   sets.forEach(function (s) { S.sets.push(s); q.push({ sessionId: S.session.id, set: stripSet(s) }); });
   setQueue(q);
@@ -1396,6 +1433,27 @@ function exerciseCard(ex) {
   return h + '</div>';
 }
 
+/** Tiempos medidos en este móvil: mediana y p90 por llamada. */
+function perfCard() {
+  var a = store.get('pf_perf') || [];
+  var by = {};
+  a.forEach(function (x) { (by[x.f] = by[x.f] || []).push(x.ms); });
+  var q = function (arr, p) { var s = arr.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+  var fmt = function (ms) { return ms >= 1000 ? fmtNum(ms / 1000, 1) + ' s' : ms + ' ms'; };
+  var NAMES = { apiBootstrap: 'Abrir (servidor)', apiDietBootstrap: 'Abrir Dieta', apiDietDay: 'Cambiar de día', apiAddMeals: 'Registrar comida',
+    apiDeleteMeal: 'Borrar comida', apiSaveSets: 'Guardar serie', apiLastSets: 'Última vez', apiHistory: 'Historial / Progreso',
+    apiEnsureInsights: 'Calcular insights', apiStartSession: 'Empezar sesión', apiFinishSession: 'Terminar sesión', apiDietHistory: 'Progreso dieta', apiBody: 'Peso' };
+  var rows = Object.keys(by).sort(function (x, y) { return by[y].length - by[x].length; });
+  var h = '<div class="card stack"><div class="between"><h2>Rendimiento</h2><span class="xs muted">' + a.length + ' medidas en este móvil</span></div>';
+  if (!rows.length) return h + '<div class="small muted">Usa la app un par de días y aquí verás cuánto tarda cada cosa.</div></div>';
+  h += '<table class="dtable num"><thead><tr><th>Acción</th><th>n</th><th>mediana</th><th>p90</th></tr></thead><tbody>' + rows.map(function (f) {
+    var v = by[f];
+    return '<tr><td>' + esc(NAMES[f] || f) + '</td><td>' + v.length + '</td><td>' + fmt(q(v, 0.5)) + '</td><td>' + fmt(q(v, 0.9)) + '</td></tr>';
+  }).join('') + '</tbody></table>';
+  return h + '<div class="xs muted">Tiempo desde que tocas hasta que llega la respuesta. "Arranque" cuenta desde que se abre la página.</div>' +
+    '<button class="btn-text sm" data-a="perfReset">Borrar medidas</button></div>';
+}
+
 function viewProfile() {
   var h = '<div class="top"><div><div class="kicker">Perfil</div><h1>' + esc(S.user.nombre) + '</h1></div><div class="avatar">' + initials(S.user.nombre) + '</div></div>';
   h += '<div class="pad stack">';
@@ -1452,6 +1510,7 @@ function viewProfile() {
   }
   var q = getQueue().length;
   if (q) h += '<div class="card between"><span class="warn">' + q + ' series sin enviar</span><button class="btn" data-a="flush">Enviar ahora</button></div>';
+  h += perfCard();
   h += '<button class="btn btn-ghost btn-block" data-a="logout">Cambiar de usuario</button>';
   h += '</div>';
   return h + nav('profile');
@@ -1467,7 +1526,7 @@ function loadHistory(force) {
   if (P.loading || (P.data && P.data.days === P.days && !force)) return;
   P.loading = true; render();
   flush().then(function () { return rpc('apiHistory', S.token, P.days); }).then(function (r) {
-    P.data = r; P.loading = false; render();
+    P.data = r; P.loading = false; P.at = Date.now(); render();
   }).catch(function (e) { P.loading = false; render(); toast(e.message, true); });
 }
 
@@ -1927,11 +1986,19 @@ function fmtK(n) { return Math.round(n).toLocaleString('es-ES'); }
 function loadDiet() {
   var D = S.diet;
   if (!D.date) D.date = todayKey();
-  if (!D.boot && !D.booting && !D.bootErr) {
+  if (!D.fresh && !D.booting && !D.bootErr) {
+    // Catálogo guardado en el móvil para mostrar al instante; una llamada trae catálogo + día.
+    if (!D.boot) { var c = store.get('pf_diet_' + S.user.id); if (c) D.boot = c; }
     D.booting = true;
-    rpc('apiDietBootstrap', S.token).then(function (r) { D.boot = r; D.booting = false; render(); })
-      .catch(function (e) { D.booting = false; D.bootErr = true; render(); toast(e.message, true); });
+    var date = D.date;
+    rpc('apiDietBootstrap', S.token, date).then(function (r) {
+      D.booting = false; D.fresh = true;
+      if (r.day) { if (D.date === r.day.fecha) D.day = r.day; delete r.day; }
+      D.boot = r; store.set('pf_diet_' + S.user.id, r); render();
+    }).catch(function (e) { D.booting = false; D.bootErr = true; render(); toast(e.message, true); });
+    return;
   }
+  if (D.booting) return;
   if ((!D.day || D.day.fecha !== D.date) && !D.dayLoading && D.dayErr !== D.date) loadDay();
 }
 function loadDay() {
@@ -2100,10 +2167,11 @@ function newFoodSheet() {
 function addMealLines(lines, msg) {
   S.busy = true; renderOverlay(); render();
   lines.forEach(function (l) { l.id = uuid(); l.fecha = l.fecha || S.diet.date; });
-  return rpc('apiAddMeals', S.token, lines).then(function () {
+  return rpc('apiAddMeals', S.token, lines).then(function (r) {
     S.busy = false; S.sheet = null; S.diet.hist = null; S.diet.boot.frequent = S.diet.boot.frequent || [];
     lines.forEach(function (l) { if (l.alimento_id && S.diet.boot.frequent.indexOf(l.alimento_id) < 0) S.diet.boot.frequent.unshift(l.alimento_id); });
-    renderOverlay(); loadDay(); toast(msg || 'Registrado');
+    if (r && r.day && r.day.fecha === S.diet.date) S.diet.day = r.day; else loadDay();
+    renderOverlay(); render(); toast(msg || 'Registrado');
   }).catch(function (e) { S.busy = false; renderOverlay(); render(); toast(e.message, true); });
 }
 
@@ -2538,7 +2606,11 @@ var actions = {
     S.confirm = null;
     if (d.v === 'diet') { S.view = 'diet'; S.diet.date = S.diet.date || todayKey(); }
     else if (d.v === 'profile') S.view = 'profile';
-    else if (d.v === 'progress') { S.view = 'progress'; S.prog.ex = null; S.prog.tip = null; S.prog.data = null; }
+    else if (d.v === 'progress') {
+      S.view = 'progress'; S.prog.ex = null; S.prog.tip = null;
+      // Reutiliza lo cargado salvo que tenga más de 2 min o hayas registrado algo desde entonces.
+      if (!S.prog.at || Date.now() - S.prog.at > 120000 || S.prog.dirty) { S.prog.data = null; S.prog.dirty = false; }
+    }
     else { S.view = S.session ? 'session' : 'home'; S.rEdit = null; }
     render(); window.scrollTo(0, 0);
   },
@@ -2643,9 +2715,10 @@ var actions = {
       toast(r.updated + ' ejercicios ajustados a ' + goal().label.toLowerCase());
     }).catch(function (e) { S.busy = false; render(); toast(e.message, true); });
   },
+  perfReset: function () { store.del('pf_perf'); render(); toast('Medidas borradas'); },
   setPalette: function (d) { var t = theme(); t.palette = d.v; store.set('pf_theme', t); applyTheme(); render(); },
   setMode: function (d) { var t = theme(); t.mode = d.v; store.set('pf_theme', t); applyTheme(); render(); },
-  dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; render(); },
+  dietRetry: function () { S.diet.bootErr = false; S.diet.dayErr = null; S.diet.fresh = false; render(); },
   dietTab: function (d) { S.diet.tab = d.v; render(); window.scrollTo(0, 0); },
   dietDate: function (d) { var n = shiftDay(S.diet.date, Number(d.v)); if (n > todayKey()) return; S.diet.date = n; render(); },
   dietGo: function (d) { S.diet.date = d.v; S.diet.tab = 'today'; render(); window.scrollTo(0, 0); },
@@ -2696,7 +2769,11 @@ var actions = {
     var D = S.diet, m = D.day.meals.filter(function (x) { return x.id === d.id; })[0];
     D.day.meals = D.day.meals.filter(function (x) { return x.id !== d.id; });
     render();
-    rpc('apiDeleteMeal', S.token, d.id).then(function () { D.hist = null; loadDay(); toast('Borrado'); })
+    rpc('apiDeleteMeal', S.token, d.id).then(function (r) {
+      D.hist = null;
+      if (r && r.day && r.day.fecha === D.date) { D.day = r.day; render(); } else loadDay();
+      toast('Borrado');
+    })
       .catch(function (e) { if (m) D.day.meals.push(m); render(); toast(e.message, true); });
   },
   slotPick: function (d) { S.diet.slot = Number(d.i); S.diet.slotQ = ''; S.sheet = 'slot'; renderOverlay(); },

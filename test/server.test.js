@@ -278,9 +278,13 @@ test('insights: reglas InBody', () => {
   assert.ok(find(G.buildInsights_([], IEX, ib, NOW), (i) => /bajas grasa/.test(i.titulo)));
 });
 
-test('insights: se guardan una vez al día y llegan en el bootstrap', () => {
+test('insights: el bootstrap no los calcula; apiEnsureInsights sí, una vez al día', () => {
   const boot = G.apiBootstrap(tokA);
-  assert.ok(Array.isArray(boot.insights) && boot.insights.length > 0);
+  assert.strictEqual(boot.insightsFresh, false, 'sin insights de hoy: la app los pide aparte');
+  assert.strictEqual(G.readRows_('insights').filter((r) => r.user_id === userA.id).length, 0, 'abrir no calcula nada');
+  assert.ok(G.apiEnsureInsights(tokA).length > 0);
+  const boot2 = G.apiBootstrap(tokA);
+  assert.ok(boot2.insightsFresh && boot2.insights.length > 0, 'la siguiente apertura ya los trae');
   assert.strictEqual(G.__triggers.length, 1, 'crea un activador diario');
   assert.strictEqual(G.__triggers[0].fn, 'dailyInsights');
   assert.strictEqual(G.__triggers[0].hour, 5);
@@ -312,7 +316,8 @@ test('etiquetas: automáticas, manuales y migración de la columna', () => {
   const sh = G.__SS.getSheetByName('Ejercicios');
   const col = sh.data[0].indexOf('tags');
   sh.data.forEach((row) => row.splice(col, 1));
-  G.checkedHeaders_ = {};
+  G.checkedHeaders_ = {}; G.headerCache_ = {};
+  Object.keys(G.__cache).forEach((k) => { if (/^(cat|ver:cat)/.test(k)) delete G.__cache[k]; }); // nueva ejecución, caché vencida
   assert.deepStrictEqual([...G.apiBootstrap(tokA).exercises.find((e) => e.nombre === 'Remo con barra').tags], ['Espalda', 'Pull', 'Barra']);
   assert.ok(sh.data[0].includes('tags'), 'columna tags agregada');
   assert.strictEqual(G.fillTags() > 0, true);
@@ -535,6 +540,38 @@ test('planes: un usuario nuevo los ve y adopta uno con las reps de su objetivo',
   assert.deepStrictEqual([...rep.routines.map((x) => x.nombre)], ['Día 1 · Push', 'Día 2 · Pull', 'Día 3 · Pierna']);
   assert.strictEqual(G.apiRoutines(tokA).routines.every((x) => !/Push/.test(x.nombre)), true, 'no toca las rutinas de otros');
   throwsMsg(() => G.apiAdoptPlan(nu.token, 'nope'), /Plan no encontrado/);
+});
+
+/* ---------------- Velocidad ---------------- */
+test('readRecent_: solo las últimas filas y si cubrió toda la pestaña', () => {
+  const all = G.readRows_('sets');
+  const r = G.readRecent_('sets', 2);
+  assert.strictEqual(r.rows.length, 2);
+  assert.strictEqual(r.complete, all.length <= 2);
+  assert.deepStrictEqual([...r.rows.map((x) => x.id)], [...all.slice(-2).map((x) => x.id)]);
+  assert.strictEqual(G.readRecent_('sets', 100000).complete, true);
+});
+
+test('caché: el usuario y el catálogo se invalidan al escribir', () => {
+  G.apiSetUnit(tokA, 'lb');
+  assert.strictEqual(G.apiBootstrap(tokA).user.unidad, 'lb', 'el cambio se ve aunque el usuario esté en caché');
+  G.apiSetUnit(tokA, 'kg');
+  const n = G.apiBootstrap(tokA).exercises.length;
+  G.apiAddExercise(tokA, { modalidad_id: 'gym', nombre: 'Press Landmine', grupo: 'Hombros', metrica: 'peso_reps' });
+  assert.strictEqual(G.apiBootstrap(tokA).exercises.length, n + 1, 'el ejercicio nuevo aparece al momento');
+  const nf = G.apiDietBootstrap(tokA).foods.length;
+  G.apiAddFood(tokA, { nombre: 'Kéfir', categoria: 'lacteo', kcal: 60, p: 3.5, c: 4, g: 3 });
+  assert.strictEqual(G.apiDietBootstrap(tokA).foods.length, nf + 1);
+});
+
+test('dieta en una llamada: bootstrap con día y registrar devuelve el día', () => {
+  const b = G.apiDietBootstrap(tokA, '2026-12-04');
+  assert.strictEqual(b.day.fecha, '2026-12-04');
+  const before = b.day.totals.kcal;
+  const r = G.apiAddMeals(tokA, [{ id: 'mx-aaaaaaaa', fecha: '2026-12-04', tipo: 'Cena', alimento_id: 'G022', gramos: 100 }]);
+  assert.strictEqual(r.day.totals.kcal, before + 89);
+  const d = G.apiDeleteMeal(tokA, 'mx-aaaaaaaa');
+  assert.strictEqual(d.day.totals.kcal, before);
 });
 
 test('el lock siempre se libera', () => {

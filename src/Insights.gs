@@ -39,13 +39,16 @@ function dailyInsights() {
 /** Instala el activador diario (05:00) si no existe. Es seguro llamarlo muchas veces. */
 function ensureDailyTrigger_() {
   var props = PropertiesService.getScriptProperties();
-  if (props.getProperty('DAILY_TRIGGER') === 'ok') return;
+  var st = props.getProperty('DAILY_TRIGGER');
+  var today = dayKey_(new Date());
+  if (st === 'ok' || st === 'fail:' + today) return; // si falló, se reintenta como mucho una vez al día
   try {
     var exists = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'dailyInsights'; });
     if (!exists) ScriptApp.newTrigger('dailyInsights').timeBased().everyDays(1).atHour(5).create();
     props.setProperty('DAILY_TRIGGER', 'ok');
   } catch (e) {
-    // Sin permiso para crear activadores: los insights se calculan igual al abrir la app.
+    // Sin permiso para crear activadores (ver README): los insights se calculan al abrir la app.
+    props.setProperty('DAILY_TRIGGER', 'fail:' + today);
   }
 }
 
@@ -66,6 +69,25 @@ function insightsFor_(user) {
       detalle: String(r.detalle), valor: num_(r.valor), orden: num_(r.orden) || 0
     };
   }).sort(function (a, b) { return a.orden - b.orden; });
+}
+
+function insightOut_(r) {
+  return { tipo: String(r.tipo), ref: String(r.ref), nivel: String(r.nivel), titulo: String(r.titulo),
+    detalle: String(r.detalle), valor: num_(r.valor), orden: num_(r.orden) || 0 };
+}
+
+/** Los últimos insights guardados del usuario, sin calcular nada. fresh = son de hoy. */
+function insightsCached_(user) {
+  var rows = readRows_('insights').filter(function (r) { return String(r.user_id) === String(user.id); });
+  var today = dayKey_(new Date());
+  return { list: rows.map(insightOut_).sort(function (a, b) { return a.orden - b.orden; }),
+    fresh: rows.length > 0 && rows.every(function (r) { return dayKey_(r.fecha) === today; }) };
+}
+
+/** Calcula los de hoy solo si faltan (la app lo llama en segundo plano tras abrir). */
+function apiEnsureInsights(token) {
+  var user = requireUser_(token);
+  return insightsFor_(user);
 }
 
 function apiRefreshInsights(token) {
@@ -100,7 +122,8 @@ function generateInsightsFor_(user, now) {
 function computeInsights_(user, now) {
   var exById = {};
   readRows_('exercises').forEach(function (e) { exById[String(e.id)] = exerciseOut_(e); });
-  var sets = readRows_('sets').filter(function (s) { return String(s.user_id) === String(user.id); }).map(setOut_);
+  // Los insights miran como mucho ~4 semanas atrás: alcanzan las filas recientes.
+  var sets = readRecent_('sets', 5000).rows.filter(function (s) { return String(s.user_id) === String(user.id); }).map(setOut_);
   var inbody = readRows_('inbody').filter(function (r) { return norm_(r.usuario) === norm_(user.nombre); });
   // Reps que pusiste en tus rutinas: mandan sobre el objetivo genérico.
   var routineReps = {};
@@ -111,10 +134,9 @@ function computeInsights_(user, now) {
   var t = targetsOf_(user), protein = null;
   if (t.proteina_g) {
     var byDay = {}, from = dateKey_(new Date(now.getTime() - 7 * 86400000));
-    readRows_('meals').forEach(function (m) {
-      if (String(m.user_id) !== String(user.id)) return;
+    mealsBetween_(user.id, from, dateKey_(now)).forEach(function (m) {
       var k = dateKey_(m.fecha);
-      if (k > from && k <= dateKey_(now)) byDay[k] = (byDay[k] || 0) + (num_(m.proteina_g) || 0);
+      if (k > from) byDay[k] = (byDay[k] || 0) + (num_(m.proteina_g) || 0);
     });
     var days = Object.keys(byDay);
     if (days.length >= 3) protein = { avg: days.reduce(function (a, k) { return a + byDay[k]; }, 0) / days.length, target: t.proteina_g, days: days.length };

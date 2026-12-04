@@ -5,6 +5,9 @@
  * reordenar columnas o agregar columnas nuevas en el Sheet sin romper nada.
  * No cambies los nombres de las columnas listadas aquí.
  */
+/** Cambia en cada versión publicada: invalida la caché del servidor de la versión anterior. */
+var CODE_VERSION = '2026-12-05a';
+
 var SHEETS = {
   users: {
     name: 'Usuarios',
