@@ -53,13 +53,14 @@ function apiBootstrap(token) {
   });
   var recent = Object.keys(lastUse).sort(function (a, b) { return lastUse[b] - lastUse[a]; }).slice(0, 30);
   ensureDailyTrigger_();
+  ensureCatalog_();
   var insights = [];
   try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
   var routines = routinesFor_(user.id);
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
     routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
-    weeklyTargets: INSIGHT_RULES.weeklySets,
+    weeklyTargets: goalRules_(user).weeklySets, goals: goalsPublic_(),
     session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };

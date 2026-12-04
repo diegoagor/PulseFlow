@@ -40,6 +40,14 @@ function setup() {
   return r;
 }
 
+/** Sincroniza el catálogo una vez por versión (p. ej. cuando se agregó Movilidad). */
+var CATALOG_VERSION = 'v2';
+function ensureCatalog_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('CATALOG_VERSION') === CATALOG_VERSION) return;
+  try { syncCatalog(); props.setProperty('CATALOG_VERSION', CATALOG_VERSION); } catch (e) { Logger.log('syncCatalog: ' + e); }
+}
+
 /**
  * Agrega al Sheet las modalidades y ejercicios de SEED_CATALOG que falten.
  * Compara por nombre normalizado dentro de cada modalidad. Nunca borra.

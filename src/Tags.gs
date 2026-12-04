@@ -13,7 +13,7 @@
  */
 
 var TAG_GROUPS = [
-  { name: 'Músculo', tags: ['Pecho', 'Espalda', 'Hombros', 'Bíceps', 'Tríceps', 'Piernas', 'Glúteos', 'Gemelos', 'Core', 'Cardio'] },
+  { name: 'Músculo', tags: ['Pecho', 'Espalda', 'Hombros', 'Bíceps', 'Tríceps', 'Piernas', 'Glúteos', 'Gemelos', 'Core', 'Cardio', 'Movilidad'] },
   { name: 'Tipo', tags: ['Push', 'Pull'] },
   { name: 'Material', tags: ['Barra', 'Mancuernas', 'Máquina', 'Polea', 'Peso corporal', 'Kettlebell', 'Balón'] }
 ];
@@ -51,6 +51,7 @@ var GROUP_TAG = {
 function autoTags_(ex) {
   var name = norm_(ex.nombre), grupo = norm_(ex.grupo);
   var tags = [];
+  if (ex.modalidad_id === 'movilidad') return ['Movilidad', 'Peso corporal'];
   var add = function (t) { if (tags.indexOf(t) < 0) tags.push(t); };
   if (GROUP_TAG[grupo]) add(GROUP_TAG[grupo]);
   // En cardio (cinta, remo ergómetro, carrera...) solo se buscan etiquetas de material.

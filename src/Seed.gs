@@ -59,5 +59,15 @@ var SEED_CATALOG = [
       'Fuerza para corredores': ['Sentadilla búlgara|peso_reps', 'Elevación de gemelos|peso_reps',
         'Peso muerto a una pierna|peso_reps']
     }
+  },
+  {
+    id: 'movilidad', nombre: 'Movilidad', metrica: 'tiempo',
+    grupos: {
+      'Cadera': ['90/90 de cadera', 'Estiramiento de flexores de cadera', 'Rana (aductores)', 'Paloma (glúteo)'],
+      'Columna': ['Gato-camello|reps', 'Rotación torácica en cuadrupedia|reps', 'Apertura torácica en el suelo|reps', 'Postura del niño'],
+      'Hombros y pecho': ['Dislocaciones con banda|reps', 'Estiramiento de pectoral en puerta', 'Ángeles en la pared|reps'],
+      'Piernas y tobillos': ['Estiramiento de isquiotibiales', 'Sentadilla profunda sostenida', 'Movilidad de tobillo en la pared|reps', 'Estiramiento de gemelos'],
+      'Activación': ['Dead bug|reps', 'Bird dog|reps', 'Puente de glúteos|reps']
+    }
   }
 ];

@@ -2,7 +2,8 @@
 function doGet() {
   return HtmlService.createTemplateFromFile('Index')
     .evaluate()
-    .setTitle('Vida Sana')
+    .setTitle('PulseFlow')
+    .setFaviconUrl('https://raw.githubusercontent.com/diegoagor/PulseFlow/main/docs/favicon.png')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }

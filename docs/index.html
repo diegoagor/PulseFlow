@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PulseFlow</title>
+<!-- iOS toma el icono y el nombre de esta página al "Añadir a pantalla de inicio". -->
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<meta name="apple-mobile-web-app-title" content="PulseFlow">
+<meta name="theme-color" content="#0E0F11">
+<style>
+  body{margin:0;min-height:100vh;background:#0E0F11;color:#F2F2F0;font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
+  main{max-width:420px;width:100%;padding:28px 20px;display:flex;flex-direction:column;gap:14px}
+  img{width:88px;height:88px;border-radius:20px;align-self:center}
+  h1{margin:0;text-align:center;font-size:28px} h1 span{color:#C6F432}
+  p,li{color:#9A9BA0;font-size:15px;line-height:1.45;margin:0}
+  ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
+  input{height:48px;border-radius:12px;border:1px solid #34363C;background:#202227;color:#F2F2F0;padding:0 12px;font-size:16px}
+  button,a.btn{height:52px;border:0;border-radius:12px;background:#C6F432;color:#0E0F11;font-size:16px;font-weight:600;text-align:center;line-height:52px;text-decoration:none}
+  .ok{border:1px solid rgba(198,244,50,.4);background:rgba(198,244,50,.08);border-radius:12px;padding:12px}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<main>
+  <img src="apple-touch-icon.png" alt="">
+  <h1>Pulse<span>Flow</span></h1>
+
+  <section id="setup" class="hide">
+    <p>Pega la dirección de tu app (la que termina en <b>/exec</b>) para crear el acceso directo con el icono.</p>
+    <input id="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <button id="prep">Preparar acceso directo</button>
+  </section>
+
+  <section id="add" class="hide">
+    <div class="ok"><p>Listo. Ahora, en Safari:</p></div>
+    <ol>
+      <li>Toca <b>Compartir</b> (el cuadrado con la flecha).</li>
+      <li>Elige <b>Añadir a pantalla de inicio</b>.</li>
+      <li>Deja el nombre <b>PulseFlow</b> y toca <b>Añadir</b>.</li>
+      <li>Borra el icono viejo de la "P".</li>
+    </ol>
+    <a class="btn" id="open" href="#">Abrir PulseFlow ahora</a>
+  </section>
+
+  <section id="going" class="hide"><p style="text-align:center">Abriendo PulseFlow…</p></section>
+</main>
+<script>
+(function () {
+  // La dirección de la app NO está en este archivo público: viaja en el propio acceso directo (?app=…).
+  var OK = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/;
+  var q = new URLSearchParams(location.search);
+  var app = q.get('app');
+  var show = function (id) { ['setup', 'add', 'going'].forEach(function (s) { document.getElementById(s).className = s === id ? '' : 'hide'; }); };
+
+  if (app && OK.test(app) && !q.has('setup')) {
+    show('going');
+    location.replace(app);
+    return;
+  }
+  show('setup');
+  if (app) document.getElementById('url').value = app;
+  document.getElementById('prep').onclick = function () {
+    var u = document.getElementById('url').value.trim().split('?')[0].replace(/\/dev$/, '/exec');
+    if (!OK.test(u)) { alert('Esa dirección no parece la de tu app. Tiene que empezar por https://script.google.com/macros/s/ y terminar en /exec.'); return; }
+    // Cambia la dirección de esta página sin recargarla: el acceso directo guardará esta.
+    history.replaceState(null, '', location.pathname + '?app=' + encodeURIComponent(u));
+    document.getElementById('open').href = u;
+    show('add');
+  };
+})();
+</script>
+</body>
+</html>

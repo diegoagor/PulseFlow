@@ -57,10 +57,11 @@ function buildPage() {
   await page.fill('#nu-pin', '1234');
   await page.fill('#nu-pin2', '1234');
   await page.click('[data-a="createUser"]');
-  await page.waitForSelector('text=Sesión libre');
+  await page.waitForSelector('text=Entrenar sin rutina');
   await shot('02-home');
 
   // 2. Empezar sesión de gym: se abre el selector
+  await page.click('[data-a="freeSess"]');
   await page.click('[data-a="viewMod"][data-id="gym"]');
   await page.waitForSelector('.sheet >> text=Empezar sesión libre');
   await page.click('[data-a="startMod"][data-id="gym"]');
@@ -149,9 +150,10 @@ function buildPage() {
   // 8. Terminar sesión (dos toques) y volver al inicio
   await page.click('[data-a="finish"]');
   await page.click('[data-a="finish"]');
-  await page.waitForSelector('text=Sesión libre');
+  await page.waitForSelector('text=Entrenar sin rutina');
 
   // 9. Nueva sesión: el ejercicio se precarga con la serie 1 de la vez anterior
+  await page.click('[data-a="freeSess"]');
   await page.click('[data-a="viewMod"][data-id="gym"]');
   await page.waitForSelector('.sheet >> text=Empezar sesión libre');
   await page.click('[data-a="startMod"][data-id="gym"]');
@@ -440,6 +442,52 @@ function buildPage() {
   await page.click('[data-a="dietTab"][data-v="today"]');
   await page.waitForFunction(() => /\/ 1\.?600 kcal/.test((document.querySelector('.big') || {}).textContent || ''));
   await shot('29-dieta-con-objetivos');
+
+  // 26. Objetivo de entreno: fuerza + movilidad
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.click('[data-a="setGoal"][data-v="fuerza"]');
+  await page.waitForSelector('text=Objetivo: Ganar fuerza');
+  await page.click('[data-a="toggleMob"]');
+  await page.waitForSelector('[data-a="toggleMob"].on');
+  assert.strictEqual(await page.evaluate(() => readRows_('users')[0].objetivo_entreno), 'fuerza');
+  await page.click('[data-a="applyGoal"]');
+  await page.waitForSelector('text=ajustados a ganar fuerza');
+  await page.locator('text=Objetivo de entreno').scrollIntoViewIfNeeded();
+  await shot('30-objetivo');
+  await page.click('[data-a="nav"][data-v="train"] >> nth=0');
+  await page.click('[data-a="homeTab"][data-v="start"]');
+  await page.waitForSelector('.goal-card >> text=Ganar fuerza');
+  assert.match(await page.textContent('.goal-card'), /3–6/);
+  assert.match(await page.textContent('.today .rut-list'), /3–6/, 'la rutina ya muestra las reps de fuerza');
+  assert.strictEqual(await page.locator('[data-a="viewMod"][data-id="gym"]').count(), 0, 'sin lista de sesión libre en Iniciar');
+  await page.click('.goal-card [data-a="viewMod"][data-id="movilidad"]');
+  await page.waitForSelector('.sheet >> text=90/90 de cadera');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+  await shot('31-inicio-objetivo');
+
+  // 27. Temas: 4 paletas y modo claro
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.click('[data-a="setPalette"][data-v="oceano"]');
+  await page.click('[data-a="setMode"][data-v="light"]');
+  assert.strictEqual(await page.getAttribute('html', 'data-theme'), 'oceano');
+  assert.strictEqual(await page.getAttribute('html', 'data-mode'), 'light');
+  await page.click('[data-a="nav"][data-v="train"] >> nth=0');
+  await shot('32-claro-oceano');
+  assert.deepStrictEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('pf_theme'))), { palette: 'oceano', mode: 'light' }, 'el tema se guarda en el dispositivo');
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.click('[data-a="setPalette"][data-v="violeta"]');
+  await page.click('[data-a="setMode"][data-v="dark"]');
+  await page.click('[data-a="nav"][data-v="progress"] >> nth=0');
+  await page.click('[data-a="progTab"][data-v="train"]');
+  await page.waitForSelector('text=Series por ejercicio');
+  await shot('33-oscuro-violeta');
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.click('[data-a="setPalette"][data-v="coral"]');
+  await page.click('[data-a="setMode"][data-v="light"]');
+  await shot('33b-perfil-claro');
+  await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
+  await page.waitForSelector('text=Desayuno');
+  await shot('34-claro-coral-dieta');
   await browser.close();
 
   if (errors.length) { console.error('Errores en la página:\n' + errors.join('\n')); process.exit(1); }

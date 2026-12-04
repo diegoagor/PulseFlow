@@ -15,6 +15,9 @@ Pensada para pocos usuarios de confianza. Tiene cuatro secciones: **Entreno** (i
 | Alternativas | En cada ejercicio salen 2–3 ejercicios que trabajan los mismos músculos (mismo músculo principal, parecido por reparto muscular, con preferencia por los que ya usaste y por otro material). Al tocar uno ocupa su lugar y hereda las series y reps de la rutina; si ya tenía series, se agrega al lado. "Otro…" abre el selector filtrado por ese músculo. |
 | Quitar ejercicio | "× Quitar" en la sesión. Si ya tenía series, pide un segundo toque y las borra. |
 | Cancelar sesión | Distinto de terminar: borra la sesión y todas sus series (dos toques). No cuenta para la rotación de rutinas. |
+| Objetivo de entreno | En Perfil: Ganar músculo, Ganar fuerza, Resistencia, Perder grasa, Mantenerme o Movilidad, y "Sumar movilidad". Cambia el rango de reps de los insights (salvo que tu rutina diga otro), las series semanales por grupo, el descanso sugerido (se ve junto al cronómetro), los minutos de cardio y movilidad que se vigilan, los avisos (básicos para fuerza, proteína para perder grasa) y qué ejercicios se sugieren. "Ajustar las reps de mis rutinas" reescribe las reps de tus rutinas según el objetivo. Reglas en `src/Goals.gs`. |
+| Temas | Perfil → Apariencia: 4 paletas (Lima, Océano, Coral, Violeta) y modo Automático/Claro/Oscuro. Se guarda en cada dispositivo. |
+| Movilidad | Modalidad nueva con estiramientos y activación. Se agrega sola al catálogo la primera vez que se abre la app. |
 | Tipos de entreno | Gym (pesas y máquinas), Gym en casa, CrossFit y Running/maratón. Cada uno tiene su catálogo de ejercicios por grupo. |
 | Selector con etiquetas | Filtra combinando etiquetas: músculo (Pecho, Espalda, Piernas…), tipo (Push, Pull) y material (Barra, Mancuernas, Máquina, Polea, Peso corporal…). Dentro de una fila suman (Barra **o** Mancuernas) y entre filas se combinan (Espalda **y** Pull **y** Barra). Cada etiqueta muestra cuántos ejercicios quedan, y las que dejarían la lista vacía se ocultan. Arriba salen tus ejercicios recientes. La fila de músculos se desliza en horizontal; tipo y material están en "Filtros", para que la lista tenga espacio. |
 | Catálogo editable | En `src/Seed.gs` o directamente en las pestañas `Modalidades` y `Ejercicios` del Sheet. Desde la app puedes crear ejercicios nuevos, y antes de crearlos se buscan duplicados. |
@@ -235,6 +238,16 @@ El workflow `.github/workflows/ci.yml` corre las pruebas en cada push. Si ademá
 - `DEPLOYMENT_ID` (opcional): el id de la implementación web (*Implementar → Gestionar implementaciones*). Si falta, solo se sube el código y la versión publicada no cambia.
 
 Sin estos secrets, el job de deploy se omite.
+
+## Icono en el iPhone
+
+Apps Script sirve la app dentro de una página de Google, así que iOS no ve nuestro icono. Por eso hay una página puente en `docs/` (GitHub Pages) con el icono "PF" y el nombre PulseFlow:
+
+1. Activa GitHub Pages en el repo: *Settings → Pages → Branch: `main`, carpeta `/docs`*.
+2. En el iPhone, abre `https://diegoagor.github.io/PulseFlow/` en Safari, pega tu URL `/exec` y toca "Preparar acceso directo".
+3. *Compartir → Añadir a pantalla de inicio*. Al abrirlo, la página puente te lleva a la app.
+
+La URL `/exec` no se guarda en el repo (es público): viaja dentro del propio acceso directo.
 
 ## Próximas fases
 
