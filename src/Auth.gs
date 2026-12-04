@@ -61,7 +61,46 @@ function findUser_(id) {
 }
 
 function publicUser_(u) {
-  return { id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg' };
+  return {
+    id: String(u.id), nombre: String(u.nombre), unidad: u.unidad === 'lb' ? 'lb' : 'kg',
+    sexo: String(u.sexo || '') === 'mujer' ? 'mujer' : 'hombre',
+    targets: targetsOf_(u)
+  };
+}
+
+/** Objetivos de dieta y cuerpo (con valores por defecto si la celda está vacía). */
+function targetsOf_(u) {
+  var pp = num_(u.pct_proteina), pc = num_(u.pct_carbs), pg = num_(u.pct_grasas);
+  // Admite 40 o 0,4 en el Sheet.
+  var pct = function (v, def) { return v === null ? def : (v <= 1 ? Math.round(v * 100) : v); };
+  return {
+    kcal: num_(u.kcal_objetivo), proteina_g: num_(u.proteina_objetivo_g),
+    pct_proteina: pct(pp, 30), pct_carbs: pct(pc, 40), pct_grasas: pct(pg, 30),
+    peso_objetivo_kg: num_(u.peso_objetivo_kg), altura_cm: num_(u.altura_cm)
+  };
+}
+
+/** Guarda sexo (para el mapa muscular) y objetivos desde Perfil. */
+function apiSetProfile(token, data) {
+  var user = requireUser_(token);
+  data = data || {};
+  var patch = {};
+  if (data.sexo !== undefined) {
+    if (data.sexo !== 'hombre' && data.sexo !== 'mujer') throw new Error('Valor inválido.');
+    patch.sexo = data.sexo;
+  }
+  var nums = { kcal_objetivo: [500, 6000, 0], proteina_objetivo_g: [20, 400, 0], pct_proteina: [5, 70, 0], pct_carbs: [0, 80, 0],
+    pct_grasas: [5, 70, 0], peso_objetivo_kg: [30, 300, 1], altura_cm: [100, 250, 0] };
+  Object.keys(nums).forEach(function (k) {
+    if (data[k] === undefined) return;
+    patch[k] = data[k] === '' || data[k] === null ? '' : clean_(data[k], nums[k][0], nums[k][1], nums[k][2]);
+  });
+  if (patch.pct_proteina !== undefined || patch.pct_carbs !== undefined || patch.pct_grasas !== undefined) {
+    var t = targetsOf_(Object.assign({}, user, patch));
+    if (t.pct_proteina + t.pct_carbs + t.pct_grasas !== 100) throw new Error('Los % de macros tienen que sumar 100.');
+  }
+  withLock_(function () { updateById_('users', user.id, patch); });
+  return publicUser_(Object.assign({}, user, patch));
 }
 
 /** Lista para la pantalla de entrada (solo id y nombre). */

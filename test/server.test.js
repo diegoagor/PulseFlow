@@ -345,6 +345,126 @@ test('editar una serie: solo el dueño, valores validados', () => {
   throwsMsg(() => G.apiUpdateSet(tokA, 'no-existe', { reps: 3 }), /no existe/);
 });
 
+/* ---------------- Rutinas, cancelar sesión y quitar ejercicio ---------------- */
+let rut1, rut2;
+test('rutinas: crear, validar y rotación de la que toca hoy', () => {
+  throwsMsg(() => G.apiSaveRoutine(tokA, { orden: 1, tipo: '', items: [] }), /tipo/);
+  throwsMsg(() => G.apiSaveRoutine(tokA, { orden: 1, tipo: 'Upper A', items: [] }), /al menos un ejercicio/);
+  throwsMsg(() => G.apiSaveRoutine(tokA, { orden: 1, tipo: 'Upper A', items: [{ exercise_id: 'nope' }] }), /Ejercicio no encontrado/);
+  let r = G.apiSaveRoutine(tokA, { orden: 1, tipo: 'Upper A', modalidad_id: 'gym',
+    items: [{ exercise_id: EX, series: 3, objetivo: '3 × 6–8' }, { exercise_id: 'gym-remo-en-maquina', series: 4 }] });
+  rut1 = r.routines[0];
+  r = G.apiSaveRoutine(tokA, { orden: 2, tipo: '=Lower A', modalidad_id: 'gym', items: [{ exercise_id: 'gym-prensa-de-piernas', series: 3 }] });
+  rut2 = r.routines[1];
+  assert.strictEqual(rut1.nombre, 'Día 1 · Upper A');
+  assert.strictEqual(rut2.tipo, "'=Lower A", 'texto que parece fórmula se neutraliza');
+  assert.deepStrictEqual([...rut1.items.map((i) => i.exercise_id)], [EX, 'gym-remo-en-maquina']);
+  assert.strictEqual(r.next, rut1.id, 'sin historial toca el día 1');
+  assert.strictEqual(G.apiRoutines(tokB).routines.length, 0, 'el amigo no ve mis rutinas');
+  // Editar reemplaza los ejercicios
+  G.apiSaveRoutine(tokA, { id: rut2.id, orden: 2, tipo: 'Lower A', items: [{ exercise_id: 'gym-curl-femoral', series: 3 }] });
+  assert.deepStrictEqual([...G.apiRoutines(tokA).routines[1].items.map((i) => i.exercise_id)], ['gym-curl-femoral']);
+  throwsMsg(() => G.apiSaveRoutine(tokB, { id: rut2.id, orden: 2, tipo: 'X', items: [{ exercise_id: EX }] }), /Rutina no encontrada/);
+});
+
+test('sesión con rutina: guarda rutina_id y la siguiente pasa al día 2', () => {
+  const s = G.apiStartSession(tokA, 'gym', rut1.id);
+  assert.strictEqual(s.rutina_id, rut1.id);
+  G.apiFinishSession(tokA, s.id);
+  assert.strictEqual(G.apiRoutines(tokA).next, rut2.id);
+  assert.strictEqual(G.apiBootstrap(tokA).nextRoutine, rut2.id);
+  throwsMsg(() => G.apiStartSession(tokB, 'gym', rut1.id), /Rutina no encontrada/);
+});
+
+test('quitar un ejercicio borra solo sus series de esa sesión', () => {
+  const s = G.apiStartSession(tokA, 'gym', rut2.id);
+  G.apiSaveSets(tokA, s.id, [set('q1-aaaaaaaa', 1, 40, 8, 1), Object.assign(set('q2-aaaaaaaa', 1, 30, 10, 1), { exercise_id: 'gym-curl-femoral' })]);
+  const r = G.apiRemoveExercise(tokA, s.id, EX);
+  assert.strictEqual(r.deleted, 1);
+  const left = G.readRows_('sets').filter((x) => x.session_id === s.id);
+  assert.deepStrictEqual([...left.map((x) => x.id)], ['q2-aaaaaaaa']);
+  throwsMsg(() => G.apiRemoveExercise(tokB, s.id, 'gym-curl-femoral'), /Sesión no encontrada/);
+  sessA = s;
+});
+
+test('cancelar sesión borra la sesión y sus series', () => {
+  const before = G.readRows_('sets').length;
+  throwsMsg(() => G.apiCancelSession(tokB, sessA.id), /Sesión no encontrada/);
+  const r = G.apiCancelSession(tokA, sessA.id);
+  assert.strictEqual(r.deleted, 1);
+  assert.strictEqual(G.readRows_('sets').length, before - 1);
+  assert.ok(!G.readRows_('sessions').some((x) => x.id === sessA.id));
+  assert.strictEqual(G.apiBootstrap(tokA).session, null);
+  // La sesión cancelada no cuenta para la rotación: sigue tocando el día 2.
+  assert.strictEqual(G.apiRoutines(tokA).next, rut2.id);
+  G.apiDeleteRoutine(tokA, rut2.id);
+  assert.strictEqual(G.apiRoutines(tokA).routines.length, 1);
+});
+
+/* ---------------- Dieta ---------------- */
+test('dieta: catálogo inicial, registrar, totales y % de kcal', () => {
+  const b = G.apiDietBootstrap(tokA);
+  assert.ok(b.foods.length >= 30, 'alimentos sembrados: ' + b.foods.length);
+  assert.ok(b.recipes.some((r) => r.id === 'R-pollo-arroz' && r.raciones === 2));
+  assert.strictEqual(G.apiDietBootstrap(tokA).foods.length, b.foods.length, 'no se siembra dos veces');
+  const day = '2026-12-04';
+  G.apiAddMeals(tokA, [
+    { id: 'm1-aaaaaaaa', fecha: day, tipo: 'Almuerzo', alimento_id: 'G001', gramos: 200 },
+    { id: 'm2-aaaaaaaa', fecha: day, tipo: 'Cena', receta_id: 'R-pollo-arroz', raciones: 1 },
+    { id: 'm3-aaaaaaaa', fecha: day, tipo: 'Snack', descripcion: '=Croqueta bar', kcal: 120, p: 4, c: 10, g: 7 }
+  ]);
+  G.apiAddMeals(tokA, [{ id: 'm1-aaaaaaaa', fecha: day, tipo: 'Almuerzo', alimento_id: 'G001', gramos: 200 }]); // reintento
+  const d = G.apiDietDay(tokA, day);
+  assert.strictEqual(d.meals.length, 3);
+  const pollo = d.meals.find((m) => m.id === 'm1-aaaaaaaa');
+  assert.strictEqual(pollo.kcal, 240);
+  assert.strictEqual(pollo.p, 45);
+  assert.ok(d.meals.find((m) => m.id === 'm3-aaaaaaaa').descripcion.startsWith("'="));
+  const rec = d.meals.find((m) => m.id === 'm2-aaaaaaaa');
+  const r = b.recipes.find((x) => x.id === 'R-pollo-arroz');
+  assert.strictEqual(rec.kcal, r.racion.kcal);
+  assert.strictEqual(d.totals.kcal, 240 + r.racion.kcal + 120);
+  assert.strictEqual(d.totals.pct_p + d.totals.pct_c + d.totals.pct_g >= 99, true);
+  assert.strictEqual(G.apiDietDay(tokB, day).meals.length, 0, 'el amigo no ve mis comidas');
+  throwsMsg(() => G.apiDeleteMeal(tokB, 'm1-aaaaaaaa'), /otro usuario/);
+  G.apiDeleteMeal(tokA, 'm3-aaaaaaaa');
+  assert.strictEqual(G.apiDietDay(tokA, day).meals.length, 2);
+  throwsMsg(() => G.apiAddMeals(tokA, [{ id: 'm4-aaaaaaaa', fecha: day, alimento_id: 'nope', gramos: 10 }]), /Alimento no encontrado/);
+  throwsMsg(() => G.apiAddMeals(tokA, [{ id: 'm5-aaaaaaaa', fecha: 'ayer', alimento_id: 'G001', gramos: 10 }]), /Fecha/);
+});
+
+test('dieta: crear alimento y receta, historial por día', () => {
+  const f = G.apiAddFood(tokA, { nombre: 'Skyr natural', marca: 'Hacendado', categoria: 'lacteo', kcal: 63, p: 11, c: 4, g: 0.2 });
+  assert.strictEqual(f.existed, false);
+  assert.strictEqual(G.apiAddFood(tokA, { nombre: 'skyr natural', marca: 'hacendado', categoria: 'lacteo', kcal: 63, p: 11, c: 4, g: 0.2 }).existed, true);
+  throwsMsg(() => G.apiAddFood(tokA, { nombre: 'Algo', kcal: 100 }), /Completa/);
+  const r = G.apiSaveRecipe(tokA, { nombre: 'Skyr con kiwi', raciones: 1, items: [{ alimento_id: f.food.id, gramos: 150 }, { alimento_id: 'G024', gramos: 75 }] });
+  const rec = r.recipes.find((x) => x.id === r.id);
+  assert.strictEqual(rec.racion.kcal, Math.round(63 * 1.5) + Math.round(61 * 0.75));
+  const h = G.apiDietHistory(tokA, 7);
+  assert.strictEqual(h.days.length, 7);
+  assert.ok(h.days.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.fecha)));
+});
+
+test('perfil: objetivos y validación de % de macros', () => {
+  const u = G.apiSetProfile(tokA, { sexo: 'hombre', kcal_objetivo: 1600, proteina_objetivo_g: 160, pct_proteina: 40, pct_carbs: 40, pct_grasas: 20 });
+  assert.strictEqual(u.targets.kcal, 1600);
+  assert.strictEqual(u.targets.pct_grasas, 20);
+  throwsMsg(() => G.apiSetProfile(tokA, { pct_proteina: 50, pct_carbs: 40, pct_grasas: 20 }), /sumar 100/);
+  throwsMsg(() => G.apiSetProfile(tokA, { sexo: 'otro' }), /inválido/);
+});
+
+test('cuerpo: registrar peso, validar y aislar por usuario', () => {
+  throwsMsg(() => G.apiAddBody(tokA, { grasa_pct: 30 }), /peso/);
+  throwsMsg(() => G.apiAddBody(tokA, { peso_kg: 5 }), /fuera de rango/);
+  G.apiAddBody(tokA, { fecha: '2026-11-30T08:00:00Z', peso_kg: 105.7 });
+  const r = G.apiAddBody(tokA, { fecha: '2026-12-04T07:52:00Z', peso_kg: 105.2, grasa_pct: 34.4, masa_muscular_kg: 65.6 });
+  assert.strictEqual(r.items.length, 2);
+  assert.strictEqual(r.items[1].peso_kg, 105.2);
+  assert.strictEqual(G.apiBody(tokB).items.length, 0);
+  throwsMsg(() => G.apiDeleteBody(tokB, r.items[0].id), /otro usuario/);
+});
+
 test('el lock siempre se libera', () => {
   assert.strictEqual(G.__lockHeld, 0);
 });

@@ -20,7 +20,7 @@ function setOut_(s) {
 }
 
 function sessionOut_(s) {
-  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin) };
+  return { id: String(s.id), modalidad_id: String(s.modalidad_id), inicio: iso_(s.inicio), fin: iso_(s.fin), rutina_id: String(s.rutina_id || '') };
 }
 
 /** Todo lo que necesita la app al abrir: usuario, catálogo y sesión abierta. */
@@ -35,8 +35,9 @@ function apiBootstrap(token) {
     .map(exerciseOut_);
 
   var open = null;
-  readRows_('sessions').forEach(function (s) {
-    if (String(s.user_id) !== String(user.id) || s.fin) return;
+  var mySessions = readRows_('sessions').filter(function (s) { return String(s.user_id) === String(user.id); });
+  mySessions.forEach(function (s) {
+    if (s.fin) return;
     if (!open || new Date(s.inicio) > new Date(open.inicio)) open = s;
   });
   // Una sesión abierta hace más de 18 h se considera abandonada.
@@ -54,15 +55,24 @@ function apiBootstrap(token) {
   ensureDailyTrigger_();
   var insights = [];
   try { insights = insightsFor_(user); } catch (e) { Logger.log('insights: ' + e); }
+  var routines = routinesFor_(user.id);
   return {
     user: publicUser_(user), modalities: modalities, exercises: exercises,
+    routines: routines, nextRoutine: nextRoutineId_(routines, mySessions, new Date()),
+    weeklyTargets: INSIGHT_RULES.weeklySets,
     session: open ? sessionOut_(open) : null, sets: sets, insights: insights, recent: recent, tagGroups: TAG_GROUPS,
     aiEnabled: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY')
   };
 }
 
-function apiStartSession(token, modalidadId) {
+function apiStartSession(token, modalidadId, rutinaId) {
   var user = requireUser_(token);
+  var rutina = null;
+  if (rutinaId) {
+    rutina = readRows_('routines').filter(function (r) { return String(r.id) === String(rutinaId); })[0];
+    if (!rutina || String(rutina.user_id) !== String(user.id)) throw new Error('Rutina no encontrada.');
+    modalidadId = rutina.modalidad_id || modalidadId || 'gym';
+  }
   var mod = readRows_('modalities').filter(function (m) { return String(m.id) === String(modalidadId); })[0];
   if (!mod) throw new Error('Modalidad no encontrada.');
   return withLock_(function () {
@@ -70,7 +80,7 @@ function apiStartSession(token, modalidadId) {
     readRows_('sessions').forEach(function (s) {
       if (String(s.user_id) === String(user.id) && !s.fin) updateById_('sessions', s.id, { fin: new Date() });
     });
-    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '' };
+    var s = { id: uuid_(), user_id: user.id, modalidad_id: mod.id, inicio: new Date(), fin: '', rutina_id: rutina ? String(rutina.id) : '' };
     appendRows_('sessions', [s]);
     return sessionOut_(s);
   });

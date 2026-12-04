@@ -57,7 +57,7 @@ function buildPage() {
   await page.fill('#nu-pin', '1234');
   await page.fill('#nu-pin2', '1234');
   await page.click('[data-a="createUser"]');
-  await page.waitForSelector('text=¿Qué entrenas hoy?');
+  await page.waitForSelector('text=Sesión libre');
   await shot('02-home');
 
   // 2. Empezar sesión de gym: se abre el selector
@@ -147,7 +147,7 @@ function buildPage() {
   // 8. Terminar sesión (dos toques) y volver al inicio
   await page.click('[data-a="finish"]');
   await page.click('[data-a="finish"]');
-  await page.waitForSelector('text=¿Qué entrenas hoy?');
+  await page.waitForSelector('text=Sesión libre');
 
   // 9. Nueva sesión: el ejercicio se precarga con la serie 1 de la vez anterior
   await page.click('[data-a="startMod"][data-id="gym"]');
@@ -207,6 +207,213 @@ function buildPage() {
   await page.click('[data-a="progBack"]');
   await page.click('[data-a="progSess"] >> nth=0');
   await page.waitForSelector('.sess-detail');
+
+  // 14. Progreso: ranking de series y mapa muscular (pecho trabajado = verde)
+  await page.click('[data-a="progDays"][data-v="30"]');
+  await page.waitForSelector('text=Series por ejercicio');
+  await page.waitForSelector('svg.bodymap');
+  const pechoFill = await page.getAttribute('svg.bodymap .mu[data-m="pecho"] >> nth=0', 'fill');
+  const gemFill = await page.getAttribute('svg.bodymap .mu[data-m="gemelos"] >> nth=0', 'fill');
+  assert.strictEqual(pechoFill, 'rgb(74,222,128)', 'el músculo más trabajado sale verde');
+  assert.strictEqual(gemFill, 'rgb(255,107,91)', 'el no trabajado sale rojo');
+  await page.locator('text=Mapa muscular').scrollIntoViewIfNeeded();
+  await shot('14-mapa-muscular');
+  await page.click('[data-a="progSex"][data-v="mujer"] >> nth=0');
+  await page.waitForSelector('[data-a="progSex"][data-v="mujer"].on');
+  await shot('14b-mapa-mujer');
+
+  // 15. Peso y cuerpo
+  await page.click('[data-a="progTab"][data-v="body"]');
+  await page.waitForSelector('text=Aún no hay mediciones');
+  await page.click('[data-a="bodyForm"]');
+  await page.fill('#bd-peso_kg', '105,2');
+  await page.fill('#bd-grasa_pct', '34,4');
+  await page.click('[data-a="saveBody"]');
+  await page.waitForSelector('text=Medición guardada');
+  await page.click('[data-a="bodyForm"]');
+  await page.fill('#bd-fecha', '2026-11-30');
+  await page.fill('#bd-peso_kg', '105,7');
+  await page.click('[data-a="saveBody"]');
+  await page.waitForSelector('svg.chart .ln');
+  await shot('15-cuerpo');
+
+  // 16. Rutinas: crear "Día 1 · Upper A" con 2 ejercicios
+  await page.click('[data-a="nav"][data-v="train"] >> nth=0');
+  await page.click('[data-a="homeTab"][data-v="routines"]');
+  await page.click('[data-a="newRoutine"] >> nth=0');
+  await page.click('[data-a="rTipo"][data-v="Upper A"]');
+  await page.click('[data-a="rAdd"]');
+  await page.fill('#pick-q', 'pecho maq');
+  await page.click('[data-a="pickEx"][data-id="gym-press-de-pecho-en-maquina"]');
+  await page.fill('#pick-q', 'remo en maq');
+  await page.click('[data-a="pickEx"][data-id="gym-remo-en-maquina"]');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+  assert.strictEqual(await page.locator('.ritem').count(), 2);
+  await page.click('[data-a="rSeries"][data-i="1"][data-v="1"]');
+  await page.fill('#ri-obj-1', '8–10');
+  await page.click('[data-a="rMove"][data-i="1"][data-v="-1"]');
+  assert.strictEqual(await page.inputValue('#ri-obj-0'), '8–10', 'el objetivo se mueve con su ejercicio');
+  await shot('16-editor-rutina');
+  await page.click('[data-a="rSave"]');
+  await page.waitForSelector('text=Rutina guardada');
+  const rut = await page.evaluate(() => readRows_('routines')[0]);
+  assert.strictEqual(rut.tipo, 'Upper A');
+  // Segunda rutina para comprobar la rotación
+  await page.click('[data-a="newRoutine"] >> nth=0');
+  await page.fill('#re-tipo', 'Lower A');
+  await page.click('[data-a="rAdd"]');
+  await page.fill('#pick-q', 'prensa');
+  await page.click('[data-a="pickEx"] >> nth=0');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+  await page.click('[data-a="rSave"]');
+  await page.waitForSelector('text=Día 2 · Lower A');
+  await shot('17-rutinas');
+
+  // 17. Iniciar: "Hoy te toca" y sesión con los ejercicios ya cargados
+  await page.click('[data-a="homeTab"][data-v="start"]');
+  await page.waitForSelector('text=HOY TE TOCA');
+  await shot('18-hoy-toca');
+  await page.click('.today [data-a="startRut"]');
+  await page.waitForSelector('.ex-tab .cnt');
+  assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 2, 'los 2 ejercicios de la rutina como pestañas');
+  assert.match(await page.textContent('.ex-tab.on'), /0\/4/, 'el remo pide 4 series');
+  // Etiquetas de rutina en el selector, con la del día marcada
+  await page.click('[data-a="openPicker"] >> nth=0');
+  await page.waitForSelector('[data-a="pickRut"].on');
+  assert.strictEqual(await page.locator('[data-a="pickEx"]').count(), 2, 'filtrado por la rutina de hoy');
+  await shot('19-selector-rutina');
+  await page.click('[data-a="pickRut"][data-v=""]');
+  assert.ok(await page.locator('[data-a="pickEx"]').count() > 2);
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+
+  // 18. Quitar un ejercicio con series (doble toque) y cambiar otro
+  await page.click('[data-a="save"]');
+  await page.waitForFunction(() => !document.querySelector('.set-row .warn'), null, { timeout: 5000 });
+  const exQuit = await page.getAttribute('.ex-tab.on', 'data-id');
+  await page.click('[data-a="rmEx"]');
+  await page.waitForSelector('text=Toca otra vez: borra 1 serie');
+  await shot('20-quitar-ejercicio');
+  await page.click('[data-a="rmEx"]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-a="selEx"]').length === 1);
+  await page.waitForFunction((id) => !readRows_('sets').some((r) => r.exercise_id === id && r.session_id === readRows_('sessions').slice(-1)[0].id), exQuit, { timeout: 5000 });
+  await page.click('[data-a="swapEx"]');
+  await page.waitForSelector('#pick-q');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+  assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 0);
+
+  // 19. Cancelar sesión: borra la sesión y sus series
+  await page.click('[data-a="openPicker"] >> nth=0');
+  await page.fill('#pick-q', 'pecho maq');
+  await page.click('[data-a="pickEx"][data-id="gym-press-de-pecho-en-maquina"]');
+  await page.click('[data-a="save"]');
+  await page.waitForFunction(() => !document.querySelector('.set-row .warn'), null, { timeout: 5000 });
+  const nSets = await page.evaluate(() => readRows_('sets').length);
+  const nSess = await page.evaluate(() => readRows_('sessions').length);
+  await page.click('[data-a="cancelSess"]');
+  await page.waitForSelector('text=se borra todo lo de esta sesión');
+  await shot('21-cancelar');
+  await page.click('[data-a="cancelSess"]');
+  await page.waitForSelector('text=Sesión cancelada');
+  assert.strictEqual(await page.evaluate(() => readRows_('sets').length), nSets - 1);
+  assert.strictEqual(await page.evaluate(() => readRows_('sessions').length), nSess - 1);
+  await page.waitForSelector('text=HOY TE TOCA');
+  assert.match(await page.textContent('.today'), /Día 1 · Upper A/, 'cancelada no cuenta: sigue tocando el día 1');
+
+  // 20. Historial y semana
+  await page.click('[data-a="homeTab"][data-v="history"]');
+  await page.waitForSelector('[data-a="histSess"]');
+  await page.click('[data-a="histSess"] >> nth=0');
+  await page.waitForSelector('.sess-detail');
+  await shot('22-historial');
+  await page.click('[data-a="homeTab"][data-v="week"]');
+  await page.waitForSelector('text=Series por grupo');
+  await shot('23-semana');
+
+  // 21. Dieta: registrar alimento con gramos, receta y a mano
+  await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
+  await page.waitForSelector('text=Desayuno');
+  await page.click('[data-a="addMeal"][data-v="Almuerzo"]');
+  await page.fill('#food-q', 'pechuga');
+  await page.click('[data-a="selFood"][data-id="G001"]');
+  await page.click('[data-a="gramSize"][data-v="50"]');
+  await page.click('[data-a="gramStep"][data-v="1"]');
+  assert.match(await page.textContent('[data-a="kpGrams"]'), /200 g/);
+  await shot('24-registrar-alimento');
+  await page.click('[data-a="saveFood"]');
+  await page.waitForSelector('text=Registrado en Almuerzo');
+  await page.waitForSelector('.food-row >> text=Pechuga de pollo');
+  assert.match(await page.textContent('.food-row'), /240 kcal/);
+  await page.click('[data-a="addMeal"][data-v="Cena"]');
+  await page.click('[data-a="addTab"][data-v="recipes"]');
+  await page.click('[data-a="selRecipe"][data-id="R-salmon-patata"]');
+  await page.click('[data-a="saveRecipeMeal"]');
+  await page.waitForSelector('.food-row >> text=Salmón con patata');
+  await page.click('[data-a="addMeal"][data-v="Snack"]');
+  await page.click('[data-a="addTab"][data-v="manual"]');
+  await page.fill('#mn-desc', 'Croqueta del bar');
+  await page.fill('#mn-kcal', '120');
+  await page.fill('#mn-p', '4');
+  await page.click('[data-a="saveManual"]');
+  await page.waitForSelector('.food-row >> text=Croqueta del bar');
+  await shot('25-dieta-hoy');
+  // Borrar con doble toque
+  await page.click('.food-row:has-text("Croqueta") [data-a="delMeal"]');
+  await page.click('.food-row:has-text("Croqueta") [data-a="delMeal"]');
+  await page.waitForFunction(() => !document.body.textContent.includes('Croqueta del bar'));
+
+  // 22. Crear alimento nuevo desde la etiqueta
+  await page.click('[data-a="addMeal"][data-v="Merienda"]');
+  await page.fill('#food-q', 'skyr');
+  await page.click('[data-a="newFood"]');
+  await page.fill('#nf-nombre', 'Skyr natural');
+  await page.fill('#nf-kcal', '63'); await page.fill('#nf-p', '11'); await page.fill('#nf-c', '4'); await page.fill('#nf-g', '0,2');
+  await page.click('[data-a="saveNewFood"]');
+  await page.waitForSelector('[data-a="kpGrams"]');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+
+  // 23. Crear plato: proteína + carbo + vegetal + grasa, registrar y guardar como receta
+  await page.click('[data-a="dietTab"][data-v="plate"]');
+  await page.click('[data-a="slotPick"][data-i="0"]');
+  await page.click('[data-a="slotFood"][data-id="G003"]');
+  await page.click('[data-a="slotPick"][data-i="1"]');
+  await page.click('[data-a="slotFood"][data-id="G011"]');
+  await page.click('[data-a="slotPick"][data-i="2"]');
+  await page.click('[data-a="slotFood"][data-id="G015"]');
+  await page.click('[data-a="slotPick"][data-i="3"]');
+  await page.click('[data-a="slotFood"][data-id="G020"]');
+  await page.click('[data-a="slotG"][data-i="0"][data-v="1"]');
+  await page.waitForSelector('text=Tu plato');
+  await shot('26-crear-plato');
+  await page.fill('#plate-name', 'Salmón con boniato');
+  await page.click('[data-a="plateSave"]');
+  await page.waitForSelector('text=Receta guardada');
+  await page.click('[data-a="plateTipo"][data-v="Cena"]');
+  await page.click('[data-a="plateLog"]');
+  await page.waitForSelector('text=Plato registrado en Cena');
+  await page.waitForSelector('.food-row >> text=Boniato', { timeout: 5000 }).catch(() => page.waitForSelector('.food-row >> text=Batata'));
+
+  // 24. Recetas y progreso de la dieta
+  await page.click('[data-a="dietTab"][data-v="recipes"]');
+  await page.waitForSelector('text=Salmón con boniato');
+  await page.click('[data-a="openRecipe"][data-id="R-pollo-arroz"]');
+  await page.waitForSelector('.pasos');
+  await shot('27-receta');
+  await page.click('[data-a="closeSheet"] >> nth=-1');
+  await page.click('[data-a="dietTab"][data-v="progress"]');
+  await page.waitForSelector('text=Calorías por día');
+  await shot('28-dieta-progreso');
+
+  // 25. Perfil: objetivos
+  await page.click('[data-a="nav"][data-v="profile"] >> nth=0');
+  await page.fill('#pf-kcal', '1600');
+  await page.fill('#pf-prot', '160');
+  await page.fill('#pf-pp', '40'); await page.fill('#pf-pc', '40'); await page.fill('#pf-pg', '20');
+  await page.click('[data-a="saveTargets"]');
+  await page.waitForSelector('text=Objetivos guardados');
+  await page.click('[data-a="nav"][data-v="diet"] >> nth=0');
+  await page.click('[data-a="dietTab"][data-v="today"]');
+  await page.waitForFunction(() => /\/ 1\.?600 kcal/.test((document.querySelector('.big') || {}).textContent || ''));
+  await shot('29-dieta-con-objetivos');
   await browser.close();
 
   if (errors.length) { console.error('Errores en la página:\n' + errors.join('\n')); process.exit(1); }

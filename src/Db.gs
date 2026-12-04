@@ -114,6 +114,36 @@ function deleteById_(key, id) {
   return false;
 }
 
+/**
+ * Borra todas las filas que cumplan pred(fila). Llamar dentro de withLock_().
+ * Recorre de abajo arriba para que los números de fila no se desplacen.
+ */
+function deleteWhere_(key, pred) {
+  var sh = sheet_(key);
+  var rows = readRows_(key).filter(pred);
+  for (var i = rows.length - 1; i >= 0; i--) sh.deleteRow(rows[i]._row);
+  return rows.length;
+}
+
+/** Fecha 'yyyy-MM-dd' a partir de un Date de la celda o de un texto ya en ese formato. */
+function dateKey_(v) {
+  if (!v) return '';
+  var s = String(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  var d = new Date(v);
+  if (isNaN(d.getTime())) return '';
+  return Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+}
+
+/**
+ * Texto libre del usuario para guardar en el Sheet. Si empieza por = + - @ se
+ * le antepone un apóstrofo para que la hoja no lo ejecute como fórmula.
+ */
+function text_(v, max) {
+  var s = String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max || 200);
+  return /^[=+\-@]/.test(s) ? "'" + s : s;
+}
+
 /** Lee los ids de las últimas n filas (para evitar duplicados por reintentos). */
 function recentIds_(key, n) {
   var sh = sheet_(key);

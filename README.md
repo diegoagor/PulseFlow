@@ -2,18 +2,26 @@
 
 App web de entrenamiento para el móvil, hecha con **Google Apps Script** y un **Google Sheet** como base de datos. Registra cada serie, precarga lo que hiciste la última vez y te da **insights diarios gratis** (subir o no el peso, grupos musculares con falta o exceso de volumen, alertas de InBody). Claude es opcional y de pago.
 
-Versión 1: pantalla de **Entreno** para pocos usuarios de confianza. Dieta y Progreso (InBody) quedan para la fase 2.
+Pensada para pocos usuarios de confianza. Tiene cuatro secciones: **Entreno** (iniciar, historial, semana y rutinas propias), **Dieta** (registro, crear plato, recetas y progreso de macros), **Progreso** (entreno, mapa muscular, peso y composición corporal) y **Perfil** (objetivos).
 
 ## Qué hace
 
 | Función | Cómo |
 | --- | --- |
+| Inicio con pestañas | **Iniciar** (la rutina que toca hoy, sesión libre e insights), **Historial** (sesiones desplegables), **Semana** (días entrenados, plan hecho/pendiente y series por grupo frente al rango orientativo) y **Rutinas**. |
+| Rutinas propias | Cada rutina es un día: "Día 1 · Upper A", "Día 2 · Lower A"… con sus ejercicios, series y reps objetivo. Qué toca hoy: la que tenga fijado el día de la semana; si no, la siguiente a la última que hiciste. Al empezarla, sus ejercicios ya salen como pestañas con el contador de series (2/3). Pestañas `Rutinas` y `Rutina_items`. |
+| Etiquetas por rutina | En el selector de ejercicios, la primera fila son tus rutinas ("Día 2 · Lower A ★" = la de hoy, marcada por defecto). |
+| Quitar o cambiar ejercicio | En la sesión: "× Quitar" (máquina ocupada o rota) o "⇄ Cambiar ejercicio". Si ya tenía series, pide un segundo toque y las borra. |
+| Cancelar sesión | Distinto de terminar: borra la sesión y todas sus series (dos toques). No cuenta para la rotación de rutinas. |
 | Tipos de entreno | Gym (pesas y máquinas), Gym en casa, CrossFit y Running/maratón. Cada uno tiene su catálogo de ejercicios por grupo. |
 | Selector con etiquetas | Filtra combinando etiquetas: músculo (Pecho, Espalda, Piernas…), tipo (Push, Pull) y material (Barra, Mancuernas, Máquina, Polea, Peso corporal…). Dentro de una fila suman (Barra **o** Mancuernas) y entre filas se combinan (Espalda **y** Pull **y** Barra). Cada etiqueta muestra cuántos ejercicios quedan, y las que dejarían la lista vacía se ocultan. Arriba salen tus ejercicios recientes. La fila de músculos se desliza en horizontal; tipo y material están en "Filtros", para que la lista tenga espacio. |
 | Catálogo editable | En `src/Seed.gs` o directamente en las pestañas `Modalidades` y `Ejercicios` del Sheet. Desde la app puedes crear ejercicios nuevos, y antes de crearlos se buscan duplicados. |
 | Precarga | Al elegir un ejercicio, la serie *n* se rellena con la serie *n* de la última vez. Dentro de la sesión, con la serie anterior. |
 | Edición rápida | Botones −/+ con salto configurable (+1, +2,5, +5, +10 kg; en lb, +2,5 a +25) y teclado numérico propio al tocar el número. |
 | Editar series | Lápiz ✎ en cada serie de la sesión: la carga en el formulario ("Editando serie N") y "Guardar cambios" la corrige, también en el Sheet. Funciona aunque la serie aún no se haya enviado. |
+| Series por ejercicio y mapa muscular | En Progreso: lo que más y menos entrenaste del periodo, y una figura (hombre o mujer, de frente y de espaldas) con cada músculo de verde (más series) a rojo (menos o ninguna). Cada ejercicio reparte sus series: músculo principal 1, secundario 0,5 (reglas en `musclesOf`, `App.html`). |
+| Peso y cuerpo | Progreso → Peso y cuerpo: última medición, gráficas de peso (con tu objetivo), grasa y masa muscular, y carga manual. Pestaña `Balanza`. |
+| Dieta | **Hoy**: kcal y proteína frente a tu objetivo, reparto de kcal por macros (proteína/carbos/grasas) y comidas por momento del día. Registrar: alimento + gramos (botones −/+ con salto, porción, teclado), receta por raciones, o a mano. **Crear plato**: proteína + carbohidrato + vegetales + grasa (+ extras) con kcal y macros en vivo; se registra o se guarda como receta. **Recetas**: ingredientes, pasos y registro. **Progreso**: kcal y proteína por día, medias y tabla con % de kcal de cada macro. |
 | Progreso | Pestaña con atajos de 7, 14, 30 y 90 días o Todo: sesiones, días, series y volumen; los ejercicios que más y menos evolucionaron (mejor serie, comparada como 1RM estimado, de la primera a la última sesión del periodo); gráfica del peso máximo por sesión de cada ejercicio; y lista de sesiones desplegable. |
 | Repetir serie | "Repetir última" con multiplicador ×1 a ×4: guarda copias sin reescribir nada. |
 | Tipos de medida | Peso + reps + RIR, solo reps, tiempo, o distancia + tiempo (con ritmo /km). |
@@ -38,6 +46,10 @@ src/
   Api.gs            Funciones que llama la app
   Claude.gs         Integración con la API de Anthropic (opcional)
   Insights.gs       Insights diarios por reglas  ← umbrales en INSIGHT_RULES
+  Routines.gs       Rutinas, rutina del día, quitar ejercicio y cancelar sesión
+  Diet.gs           Alimentos, comidas, recetas y resumen diario
+  SeedNutrition.gs  Alimentos y recetas iniciales  ← edítalo
+  Body.gs           Peso y composición corporal (pestaña Balanza)
   Index.html        Plantilla
   Styles.html       Estilos
   App.html          Lógica del frontend
@@ -160,6 +172,20 @@ Opcionales (también en Script Properties):
 
 El system prompt va marcado para prompt caching, pero la API solo cachea a partir de un tamaño mínimo de prompt. Si el prompt es más corto, simplemente no se cachea (no da error).
 
+## Dieta: alimentos y recetas en el Sheet
+
+- **Alimentos** (valores por 100 g): `id`, `nombre`, `marca`, `categoria` (`proteina`, `carbohidrato`, `vegetal`, `grasa`, `fruta`, `lacteo`, `otro`), `kcal_100g`, `proteina_100g`, `carbs_100g`, `grasas_100g`, `porcion_g`, `fuente`. La categoría decide en qué bloque de "Crear plato" aparece primero. Los `G…` son valores genéricos aproximados; si tienes la etiqueta, crea el alimento con sus valores.
+- **Recetas**: una fila con `id`, `nombre`, `raciones`, `descripcion` y `pasos`.
+- **Receta_items**: una fila por ingrediente con `receta_id`, `alimento_id` y `gramos` **para todas las raciones**.
+- **Comidas**: cada fila guarda sus kcal y macros ya calculados, así que editar un alimento no cambia días pasados.
+- **Objetivos**: columnas `kcal_objetivo`, `proteina_objetivo_g`, `pct_proteina`, `pct_carbs`, `pct_grasas` y `peso_objetivo_kg` de `Usuarios`, o desde Perfil.
+
+El catálogo inicial (`SeedNutrition.gs`) se carga solo la primera vez que alguien abre Dieta. Después de editarlo, ejecuta `syncNutrition()`: agrega lo que falte y no pisa nada.
+
+## Peso y báscula (Renpho)
+
+La app de Renpho no tiene una API pública, y los datos que comparte con Apple Health o Health Connect se quedan en el móvil, donde Apps Script no llega. Por eso se cargan a mano: Progreso → Peso y cuerpo → Registrar medición (solo el peso es obligatorio), o en la pestaña `Balanza`.
+
 ## Editar el catálogo
 
 - **Desde el Sheet:** edita las pestañas `Modalidades` y `Ejercicios`. Para ocultar un ejercicio sin perder su historial, pon `activo` = `FALSE`. Para crear una modalidad nueva, agrega una fila con `id`, `nombre`, `metrica_default` y `orden`.
@@ -188,13 +214,13 @@ La v1 está pensada para pocas personas de confianza:
 node test/server.test.js
 ```
 
-Ejecuta 31 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights y las etiquetas.
+Ejecuta 39 pruebas del backend con los servicios de Apps Script simulados: usuarios y PIN, tokens, series, duplicados por reintento, permisos entre usuarios, catálogo, la petición a Claude y las reglas de insights y las etiquetas.
 
 ```bash
 node test/ui.test.js
 ```
 
-Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, editar series, filtros por etiquetas, ejercicio nuevo, insights y Progreso. Deja capturas en `test/screenshots/`.
+Recorre la app en Chromium con Playwright: crear usuario, sesión, teclado, saltos, repetir, Claude, modo sin conexión, precarga, editar series, filtros por etiquetas, ejercicio nuevo, insights, Progreso, mapa muscular, peso, rutinas, quitar/cambiar ejercicio, cancelar sesión, historial, semana, dieta (alimento, receta, a mano, crear alimento, crear plato) y objetivos. Deja capturas en `test/screenshots/`.
 
 Las simulaciones no sustituyen probar en Apps Script real: los locks, la caché y la API de Claude solo se comportan de verdad allí.
 
@@ -210,6 +236,7 @@ Sin estos secrets, el job de deploy se omite.
 
 ## Próximas fases
 
-- Dieta e InBody/Progreso en la app (los diseños ya existen en el mockup). Hoy el InBody se carga a mano en el Sheet.
+- InBody en la app (hoy se carga a mano en el Sheet).
+- Importar el peso automáticamente (p. ej. un Atajo de iPhone que lea Salud y lo envíe), si se resuelve la autenticación de la web app.
 - Insights que crucen InBody con el historial para ver qué ejercicios dan más progreso.
 - Login real y separación de datos para muchas cuentas.
