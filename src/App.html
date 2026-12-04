@@ -889,9 +889,11 @@ function homeStart() {
     var confirming = S.confirm === 'rut:' + sel.id;
     var nSeries = sel.items.reduce(function (a, i) { return a + (i.series || 0); }, 0);
     h += '<div class="card stack today">';
-    h += '<div class="chips rut-pick">' + S.routines.map(function (r) {
-      return '<button class="chip sm' + (r.id === sel.id ? ' on' : '') + '" data-a="viewRut" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === sel.id) + '">' +
-        esc(r.nombre) + (r.id === S.nextRoutine ? ' ★' : '') + '</button>';
+    // Grilla de días: "Día 1" arriba y el tipo debajo, para que entren todos sin deslizar.
+    h += '<div class="rut-grid" role="tablist">' + S.routines.map(function (r) {
+      var on = r.id === sel.id;
+      return '<button class="rut-btn' + (on ? ' on' : '') + '" role="tab" data-a="viewRut" data-id="' + esc(r.id) + '" aria-selected="' + on + '" aria-label="' + esc(r.nombre) + '">' +
+        '<span class="d">Día ' + r.orden + (r.id === S.nextRoutine ? ' <i class="hoy">hoy</i>' : '') + '</span><span class="t">' + esc(r.tipo) + '</span></button>';
     }).join('') + '</div>';
     h += '<div><div class="xs ' + (sel.id === S.nextRoutine ? 'accent' : 'muted') + '">' + (sel.id === S.nextRoutine ? 'HOY TE TOCA' : 'VISTA PREVIA') + '</div>' +
       '<div style="font-size:20px;font-weight:700;margin-top:2px" class="display">' + esc(sel.nombre) + '</div>' +

@@ -280,12 +280,12 @@ function buildPage() {
   await page.waitForSelector('text=HOY TE TOCA');
   await shot('18-hoy-toca');
   // Ver otra rutina NO empieza la sesión
-  await page.click('[data-a="viewRut"]:has-text("Lower A")');
+  await page.click('[data-a="viewRut"][aria-label="Día 2 · Lower A"]');
   await page.waitForSelector('text=VISTA PREVIA');
   assert.match(await page.textContent('.today .rut-list'), /Prensa/);
   assert.strictEqual(await page.evaluate(() => readRows_('sessions').filter((x) => !x.fin).length), 0, 'mirar no abre sesión');
   await shot('18b-vista-previa');
-  await page.click('[data-a="viewRut"]:has-text("Upper A")');
+  await page.click('[data-a="viewRut"][aria-label="Día 1 · Upper A"]');
   await page.waitForSelector('text=HOY TE TOCA');
   await page.click('.today [data-a="startRut"]');
   await page.waitForSelector('.ex-tab .cnt');

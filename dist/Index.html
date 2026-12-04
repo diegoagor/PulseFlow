@@ -218,8 +218,13 @@ ul.plain{margin:4px 0 0;padding-left:18px;line-height:1.5;font-size:14px}
 .alts .xs{letter-spacing:.04em}
 .chip.alt{border-color:rgba(var(--acc-rgb),.4);height:auto;min-height:32px;padding:6px 10px;text-align:left}
 .alts .chip.more{flex:none}
-.rut-pick{margin:0 -2px}
-.rut-pick .chip{flex:none}
+.rut-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px}
+.rut-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:52px;padding:7px 9px;border-radius:12px;border:1px solid var(--line2);background:transparent;text-align:left;min-width:0}
+.rut-btn .d{font-size:11px;color:var(--muted);white-space:nowrap}
+.rut-btn .t{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.rut-btn .hoy{font-style:normal;font-size:10px;font-weight:600;color:var(--accent-fg)}
+.rut-btn.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.rut-btn.on .d,.rut-btn.on .hoy{color:var(--accent-ink);opacity:.75}
 .pick-item.static{cursor:default}
 .chip.rut:not(.on){border-color:rgba(var(--acc-rgb),.4)}
 
@@ -1198,9 +1203,11 @@ function homeStart() {
     var confirming = S.confirm === 'rut:' + sel.id;
     var nSeries = sel.items.reduce(function (a, i) { return a + (i.series || 0); }, 0);
     h += '<div class="card stack today">';
-    h += '<div class="chips rut-pick">' + S.routines.map(function (r) {
-      return '<button class="chip sm' + (r.id === sel.id ? ' on' : '') + '" data-a="viewRut" data-id="' + esc(r.id) + '" aria-pressed="' + (r.id === sel.id) + '">' +
-        esc(r.nombre) + (r.id === S.nextRoutine ? ' ★' : '') + '</button>';
+    // Grilla de días: "Día 1" arriba y el tipo debajo, para que entren todos sin deslizar.
+    h += '<div class="rut-grid" role="tablist">' + S.routines.map(function (r) {
+      var on = r.id === sel.id;
+      return '<button class="rut-btn' + (on ? ' on' : '') + '" role="tab" data-a="viewRut" data-id="' + esc(r.id) + '" aria-selected="' + on + '" aria-label="' + esc(r.nombre) + '">' +
+        '<span class="d">Día ' + r.orden + (r.id === S.nextRoutine ? ' <i class="hoy">hoy</i>' : '') + '</span><span class="t">' + esc(r.tipo) + '</span></button>';
     }).join('') + '</div>';
     h += '<div><div class="xs ' + (sel.id === S.nextRoutine ? 'accent' : 'muted') + '">' + (sel.id === S.nextRoutine ? 'HOY TE TOCA' : 'VISTA PREVIA') + '</div>' +
       '<div style="font-size:20px;font-weight:700;margin-top:2px" class="display">' + esc(sel.nombre) + '</div>' +
