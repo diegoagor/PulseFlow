@@ -61,6 +61,8 @@ function buildPage() {
   await shot('02-home');
 
   // 2. Empezar sesión de gym: se abre el selector
+  await page.click('[data-a="viewMod"][data-id="gym"]');
+  await page.waitForSelector('.sheet >> text=Empezar sesión libre');
   await page.click('[data-a="startMod"][data-id="gym"]');
   await page.waitForSelector('#pick-q');
   await shot('03-selector');
@@ -150,6 +152,8 @@ function buildPage() {
   await page.waitForSelector('text=Sesión libre');
 
   // 9. Nueva sesión: el ejercicio se precarga con la serie 1 de la vez anterior
+  await page.click('[data-a="viewMod"][data-id="gym"]');
+  await page.waitForSelector('.sheet >> text=Empezar sesión libre');
   await page.click('[data-a="startMod"][data-id="gym"]');
   await page.waitForSelector('#pick-q');
   await page.fill('#pick-q', 'pecho maq');
@@ -273,6 +277,14 @@ function buildPage() {
   await page.click('[data-a="homeTab"][data-v="start"]');
   await page.waitForSelector('text=HOY TE TOCA');
   await shot('18-hoy-toca');
+  // Ver otra rutina NO empieza la sesión
+  await page.click('[data-a="viewRut"]:has-text("Lower A")');
+  await page.waitForSelector('text=VISTA PREVIA');
+  assert.match(await page.textContent('.today .rut-list'), /Prensa/);
+  assert.strictEqual(await page.evaluate(() => readRows_('sessions').filter((x) => !x.fin).length), 0, 'mirar no abre sesión');
+  await shot('18b-vista-previa');
+  await page.click('[data-a="viewRut"]:has-text("Upper A")');
+  await page.waitForSelector('text=HOY TE TOCA');
   await page.click('.today [data-a="startRut"]');
   await page.waitForSelector('.ex-tab .cnt');
   assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 2, 'los 2 ejercicios de la rutina como pestañas');
@@ -296,9 +308,23 @@ function buildPage() {
   await page.click('[data-a="rmEx"]');
   await page.waitForFunction(() => document.querySelectorAll('[data-a="selEx"]').length === 1);
   await page.waitForFunction((id) => !readRows_('sets').some((r) => r.exercise_id === id && r.session_id === readRows_('sessions').slice(-1)[0].id), exQuit, { timeout: 5000 });
+  // Alternativas: mismos músculos, sustituye en su lugar y hereda el objetivo de la rutina
+  await page.waitForSelector('[data-a="altEx"]');
+  const before = await page.getAttribute('.ex-tab.on', 'data-id');
+  const altNames = await page.locator('[data-a="altEx"]').allTextContents();
+  assert.ok(altNames.length >= 2 && altNames.length <= 3, 'entre 2 y 3 alternativas: ' + altNames.join(' | '));
+  await shot('20b-alternativas');
+  await page.click('[data-a="altEx"] >> nth=0');
+  await page.waitForSelector('text=EN LUGAR DE');
+  assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 1, 'reemplaza, no agrega');
+  assert.notStrictEqual(await page.getAttribute('.ex-tab.on', 'data-id'), before);
+  assert.match(await page.textContent('.ex-tab.on'), /0\/3/, 'hereda las 3 series de la rutina');
   await page.click('[data-a="swapEx"]');
-  await page.waitForSelector('#pick-q');
-  await page.click('[data-a="closeSheet"] >> nth=-1');
+  await page.waitForSelector('.sheet h2 >> text=Cambiar');
+  assert.ok(await page.locator('[data-a="pickTag"][aria-pressed="true"]').count() === 1, 'filtrado por el músculo');
+  await page.click('[data-a="pickEx"] >> nth=0');
+  assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 1);
+  await page.click('[data-a="rmEx"]');
   assert.strictEqual(await page.locator('[data-a="selEx"]').count(), 0);
 
   // 19. Cancelar sesión: borra la sesión y sus series
