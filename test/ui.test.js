@@ -501,6 +501,7 @@ function buildPage() {
   await shot('35-usuario-nuevo-planes');
   await page.click('[data-a="viewPlan"][data-id="full-body"]');
   await page.waitForSelector('.sheet >> text=Full body A');
+  assert.match(await page.locator('.sheet .between:has-text("Plancha")').textContent(), /3 series/, 'la plancha (tiempo) no muestra reps');
   await shot('36-vista-plan');
   await page.click('[data-a="adoptPlan"]');
   await page.waitForSelector('text=3 rutinas agregadas');
