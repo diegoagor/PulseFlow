@@ -448,7 +448,7 @@ var GOAL_ORDER = ['hipertrofia', 'fuerza', 'resistencia', 'perdida_grasa', 'mant
 function goal() { return (S.goals && S.user && S.goals[S.user.goal]) || (S.goals && S.goals.hipertrofia) || null; }
 function goalReps(ex) {
   var g = goal();
-  if (!g) return '';
+  if (!g || (ex.metrica !== 'peso_reps' && ex.metrica !== 'reps')) return ''; // tiempo o distancia: sin reps
   var r = isIsolationC(ex) ? g.repsIso : g.reps;
   return r[0] === r[1] ? String(r[0]) : r[0] + '–' + r[1];
 }
@@ -1425,7 +1425,7 @@ function planSheet() {
     return '<div class="card2"><div class="between"><b>Día ' + ((has ? S.routines.reduce(function (a, r) { return Math.max(a, r.orden); }, 0) : 0) + i + 1) + ' · ' + esc(d.tipo) + '</b>' +
       '<span class="xs muted">' + d.items.length + ' ejercicios · ' + n + ' series</span></div>' + d.items.map(function (it) {
         var ex = exById(it.exercise_id);
-        return '<div class="between small" style="padding-top:5px"><span>' + esc(ex ? ex.nombre : it.exercise_id) + '</span><span class="muted num">' + it.series + ' × ' + esc(ex ? goalReps(ex) || '–' : '') + '</span></div>';
+        return '<div class="between small" style="padding-top:5px"><span>' + esc(ex ? ex.nombre : it.exercise_id) + '</span><span class="muted num">' + (ex && goalReps(ex) ? it.series + ' × ' + esc(goalReps(ex)) : it.series + ' series') + '</span></div>';
       }).join('') + '</div>';
   }).join('') + '</div>';
   if (g) h += '<div class="xs muted">Reps según tu objetivo: ' + esc(g.label.toLowerCase()) + '. Puedes cambiarlo en Perfil.</div>';
