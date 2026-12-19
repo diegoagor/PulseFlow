@@ -1,0 +1,6 @@
+# Solo hace falta si desplegás con la CLI de Supabase. Desde el panel, desactivá "Verify JWT" en ambas funciones.
+[functions.analizar-foto]
+verify_jwt = false
+
+[functions.peso]
+verify_jwt = false
