@@ -19,6 +19,7 @@ const dOf = s => new Date(s + 'T12:00:00');
 const DIA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const DL = ['D', 'L', 'M', 'X', 'J', 'V', 'S'];
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+const MESL = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const dayLbl = s => { const d = dOf(s); return `${DIA[d.getDay()]} ${d.getDate()}`; };
 const dateLbl = s => { const d = dOf(s); return `${d.getDate()} ${MES[d.getMonth()]}`; };
 const hhmm = t => new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
@@ -271,12 +272,16 @@ function vHoy() {
     if (!list.length && !pend.length) { const sug = k !== 'snack' && suggest(k, left, used, H); if (sug) used.add(sug.grupo || sug.id); body = sug ? sugRow(sug, k) : `<div class="empty sm">Nada registrado</div>`; }
     return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="ib" data-a="fotoM" data-m="${k}" aria-label="Foto de ${l}" title="Agregar por foto">${ico.cam}</button><button class="addb" data-a="addTo" data-m="${k}">+ Agregar</button></div>${body}</div>`;
   }).join('');
-  return `<section class="card hl cmp"><div class="row" style="gap:12px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:5px">
+  const wk = monday(d), strip = `<div class="wstrip">${[...Array(7)].map((_, i) => { const x = addDays(wk, i), fut = x > todayS(), k = dayTot(x).kcal;
+      return `<button class="${x === d ? 'on' : ''}${x === todayS() ? ' td' : ''}" data-a="setDay" data-v="${x}" ${fut ? 'disabled' : ''}><b>${DL[dOf(x).getDay()]}</b><span>${dOf(x).getDate()}</span><small>${fut ? '' : k ? fmt(k) : '·'}</small></button>`; }).join('')}</div>`;
+  const dlong = `${DIAL[dow]} ${dOf(d).getDate()} de ${MESL[dOf(d).getMonth()]}`;
+  const banner = isT ? '' : `<div class="otherday"><span class="sp">Estás cargando el <b>${dlong.toLowerCase()}</b>. Lo que agregues se guarda en ese día.</span><button class="btn sm" data-a="setDay" data-v="${todayS()}">Volver a hoy</button></div>`;
+  return strip + banner + `<section class="card hl cmp"><div class="row xs mu" style="justify-content:space-between;margin-bottom:6px"><span><b style="color:var(--ink);font-size:12.5px">${dlong}</b>${isT ? ' · hoy' : ''}</span><span>${ms.length} ${ms.length === 1 ? 'comida' : 'comidas'}${pl.length ? ` · plan ${fmt(pk)} kcal` : ''}</span></div><div class="row" style="gap:12px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:5px">
       <div class="row" style="justify-content:space-between;font-size:11.5px"><span class="mu">Comido <b style="color:var(--ink)">${fmt(t.kcal)}</b> / ${fmt(G.kcal)}</span><span class="${st[1]}" style="font-weight:600">${st[0]}</span></div>
       ${mbar('Proteína', t.p, G.p, 'var(--p)')}${mbar('Carbohidratos', t.c, G.c, 'var(--c)')}${mbar('Grasa', t.g, G.g, 'var(--g)')}
-      <div class="row xs mu" style="justify-content:space-between"><span>${pl.length ? `Plan del ${DIAL[dow].toLowerCase()}: ${fmt(pk)} kcal` : ''}</span><a data-a="perfil">Objetivos ›</a></div></div></div></section>
+      <div class="row xs mu" style="justify-content:flex-end"><a data-a="perfil">Objetivos ›</a></div></div></div></section>
     <div class="qa"><button class="btn" data-a="tab" data-v="foto">${ico.cam} Agregar comida por foto</button><button class="btn alt" data-a="toPlan">Plan semanal</button></div>
-    ${!pl.length && isT ? `<section class="card cmp row nop"><div class="sp sm"><b>No tenés plan para el ${DIAL[dow].toLowerCase()}.</b> <span class="mu">Generalo con tus platos y tus objetivos.</span></div><button class="btn sm" data-a="genSheet">Generar semana</button></section>` : ''}
+    ${!pl.length ? `<section class="card cmp row nop"><div class="sp sm"><b>No tenés plan para el ${DIAL[dow].toLowerCase()}.</b> <span class="mu">Generalo con tus platos y tus objetivos.</span></div><button class="btn sm" data-a="genSheet">Generar semana</button></section>` : ''}
     <div class="ch" style="margin:4px 2px 0"><h2>Comidas</h2><span class="r">${ms.length} registradas${!moms.some(m => m[0] === 'snack') ? ' · <a data-a="addTo" data-m="snack">+ snack</a>' : ''}</span></div><div class="slots">${slots}</div>
     ${hoyEntreno()}`;
 }
@@ -909,6 +914,7 @@ const A = {
   ptab: el => { S.ptab = el.dataset.v; render(); window.scrollTo(0, 0); },
   saveAj: async () => { const n = $('aj-altura').value.trim(); const { data, error } = await sb.from('profiles').update({ nombre: $('aj-nombre').value.trim(), altura: n === '' ? null : +n }).eq('user_id', S.user.id).select().single(); if (await dbErr(error)) return; S.prof = data; toast('Guardado'); render(); },
   closeSheet,
+  setDay: el => { const d = el.dataset.v; if (d > todayS()) return; S.day = d; if (S.mealsFrom && d < S.mealsFrom) loadMeals(addDays(d, -30)).then(render); render(); },
   day: el => { const n = +el.dataset.n, d = addDays(S.day, n); if (d > todayS()) return; S.day = d; if (d < S.mealsFrom) loadMeals(addDays(d, -30)).then(render); render(); },
   filt: el => { S.filt = el.dataset.v; render(); },
   addTo: el => { S.momento = el.dataset.m; S.q = ''; S.ctab = 'platos'; go('comidas'); },
