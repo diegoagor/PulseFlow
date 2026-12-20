@@ -38,6 +38,9 @@ Si ya habías ejecutado `schema.sql` antes de que existieran las fotos, ejecutá
 ### 3c. Plan semanal y variantes
 Si ya habías ejecutado `schema.sql` antes, ejecutá también [`supabase/migrations/003_plan.sql`](supabase/migrations/003_plan.sql). Crea la tabla `plan` y la columna `grupo` de los platos.
 
+### 3d. Objetivos y hábitos
+Ejecutá también [`004_objetivos.sql`](supabase/migrations/004_objetivos.sql) y [`005_habitos.sql`](supabase/migrations/005_habitos.sql) si tu base es anterior. Agregan objetivo, actividad, déficit, "No me gusta" y dónde comés cada día (casa, trabajo o fuera).
+
 ### 4. Publicar
 En GitHub → **Settings → Pages** → *Deploy from a branch* → `main` / `(root)`. La app queda en `https://diegoagor.github.io/PulseFlow/`.
 

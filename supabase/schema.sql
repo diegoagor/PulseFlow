@@ -20,6 +20,7 @@ alter table public.profiles add column if not exists objetivo text not null defa
 alter table public.profiles add column if not exists actividad text not null default 'ligera';
 alter table public.profiles add column if not exists deficit int not null default 20;
 alter table public.profiles add column if not exists no_gusta jsonb not null default '[]'::jsonb;
+alter table public.profiles add column if not exists habitos jsonb not null default '{}'::jsonb;
 
 -- Valores por 100 g.
 create table if not exists public.foods (
