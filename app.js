@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const C = window.PF_CONFIG || {};
 let sb = null, recovering = false;
 const S = { user: null, prof: null, foods: [], dishes: [], meals: [], mealsFrom: null, weights: [], inbody: [], routines: [], workouts: [], sets: [],
-  plan: [], planOk: true, ctab: 'plan', pday: null, shopN: 3, urls: {}, view: 'hoy', day: null, draft: null, back: 'hoy', foto: null, filt: 'frec', q: '', momento: null, cur: null, rEdit: null };
+  ptab: 'cuerpo', plan: [], planOk: true, ctab: 'plan', pday: null, shopN: 3, urls: {}, view: 'hoy', day: null, draft: null, back: 'hoy', foto: null, filt: 'frec', q: '', momento: null, cur: null, rEdit: null };
 
 /* ---------- utilidades ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -225,15 +225,16 @@ function ring(left, goal) {
 const mbar = (l, v, g, col) => `<div><div class="row" style="justify-content:space-between;font-size:11.5px"><span class="i2">${l}</span><span><b>${r0(v)}</b><span class="mu"> / ${g} g</span></span></div><div class="bar"><i style="width:${Math.min(100, v / g * 100).toFixed(0)}%;background:${col}"></i></div></div>`;
 
 /* ---------- cabecera y navegación ---------- */
-const avatar = () => `<button class="av" data-a="perfil" aria-label="Perfil y objetivos" title="Perfil y objetivos">${esc((S.prof?.nombre || S.user?.email || '?')[0].toUpperCase())}<i aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></i></button>`;
+const avatar = () => `<button class="av" data-a="perfil" aria-label="Perfil y objetivos" title="Perfil y objetivos">${esc((S.prof?.nombre || S.user?.email || '?')[0].toUpperCase())}</button>`;
 function head(title, sub, right = '', back = null) {
   $('h-left').innerHTML = (back ? `<button class="back" data-a="go" data-v="${back}" aria-label="Volver">‹</button>` : avatar()) + `<div style="min-width:0"><h1>${esc(title)}</h1><div class="sub">${sub}</div></div>`;
   $('h-right').innerHTML = right;
 }
-const TABOF = { hoy: 'hoy', comidas: 'comidas', editor: 'comidas', foto: 'foto', cuerpo: 'cuerpo', entreno: 'entreno', rutinas: 'entreno', perfil: '' };
+const TABOF = { hoy: 'hoy', comidas: 'comidas', editor: 'comidas', foto: 'foto', cuerpo: 'perfil', entreno: 'entreno', rutinas: 'entreno', perfil: 'perfil' };
 function go(v) { closeSheet(); S.view = v; render(); window.scrollTo(0, 0); }
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === TABOF[S.view]));
+  if (S.view === 'cuerpo') { S.view = 'perfil'; S.ptab = 'cuerpo'; }
   const fn = { hoy: vHoy, comidas: vComidas, editor: vEditor, foto: vFoto, cuerpo: vCuerpo, entreno: vEntreno, rutinas: vRutinas, perfil: vPerfil }[S.view] || vHoy;
   $('view').innerHTML = fn();
   tick();
@@ -802,8 +803,23 @@ function exSheet(onPick) {
 
 /* ---------- PERFIL ---------- */
 function vPerfil() {
+  const tabs = `<div class="seg wide">${[['cuerpo', 'Cuerpo'], ['objetivos', 'Objetivos'], ['ajustes', 'Ajustes']].map(([k, l]) => `<button class="${S.ptab === k ? 'on' : ''}" data-a="ptab" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (S.ptab === 'cuerpo') return tabs + vCuerpo();
+  if (S.ptab === 'ajustes') { head('Ajustes', esc(S.user?.email || '')); return tabs + vAjustes(); }
+  head('Objetivos', 'kcal, macros y lo que no te gusta');
+  return tabs + vObjetivos();
+}
+function vAjustes() {
+  const p = S.prof || {};
+  return `<section class="card cmp"><div class="ch"><h2>Datos</h2></div><div class="grid2">
+      <label class="fl">Nombre<input class="in" id="aj-nombre" value="${esc(p.nombre)}"></label><label class="fl">Altura (cm)<input class="in" id="aj-altura" type="number" inputmode="numeric" value="${p.altura ?? ''}"></label></div>
+      <button class="btn alt full" style="margin-top:8px" data-a="saveAj">Guardar</button></section>
+    <section class="card cmp row"><div class="sp"><b>Pesos del gimnasio</b><div class="xs mu">Cómo ves los pesos en Entreno</div></div><div class="seg"><button class="${lb() ? 'on' : ''}" data-a="unit" data-v="lb">lb</button><button class="${lb() ? '' : 'on'}" data-a="unit" data-v="kg">kg</button></div></section>
+    <section class="card cmp row"><div class="sp"><b>Balanza Renpho</b><div class="xs mu">Peso automático con un Atajo de iPhone</div></div><button class="btn alt sm" data-a="renpho">Configurar</button></section>
+    <section class="card cmp"><div class="ch"><h2>Cuenta</h2><span class="r">${esc(S.user?.email || '')}</span></div><div class="grid2"><button class="btn alt" data-a="chPass">Cambiar contraseña</button><button class="btn danger" data-a="logout">Cerrar sesión</button></div></section>`;
+}
+function vObjetivos() {
   const p = S.prof || {}, cg = calcGoals(), has = 'objetivo' in p;
-  head('Perfil', esc(S.user?.email || ''), '', S.back && S.back !== 'perfil' ? S.back : 'hoy');
   const calc = !has ? `<div class="sm warn">Para calcular objetivos y guardar lo que no te gusta, ejecutá <code>supabase/migrations/004_objetivos.sql</code> en Supabase.</div>` : !cg ? '<div class="sm mu">Cargá tu peso o un InBody para calcular.</div>' : `
     <div class="calc">
       <div class="cr"><span>Metabolismo basal</span><b>${fmt(cg.bmr)} kcal</b><small>${esc(cg.bmrSrc)}${cg.ib ? ' · ' + dateLbl(cg.ib.fecha) : ''}</small></div>
@@ -821,17 +837,15 @@ function vPerfil() {
       ${(p.objetivo || 'perder') === 'perder' ? `<div class="fl" style="margin-top:8px">Déficit<div class="seg wide">${[[15, 'Suave'], [20, 'Moderado'], [25, 'Fuerte']].map(([v, l]) => `<button class="${(p.deficit ?? 20) === v ? 'on' : ''}" data-a="setDef" data-v="${v}">${l} · ${v} %</button>`).join('')}</div></div>` : ''}` : ''}
       <div class="ch" style="margin-top:10px"><h2>Cálculo sugerido</h2></div>${calc}</section>
     <section class="card cmp"><div class="ch"><h2>Tus objetivos actuales</h2><span class="r">editables a mano</span></div><div class="grid2">
-      <label class="fl">Nombre<input class="in" id="pf-nombre" value="${esc(p.nombre)}"></label><label class="fl">kcal por día<input class="in" id="pf-kcal" type="number" inputmode="numeric" value="${p.kcal}"></label>
-      <label class="fl">Proteína (g/día)<input class="in" id="pf-prot" type="number" inputmode="numeric" value="${p.prot}"></label><label class="fl">Peso objetivo (kg)<input class="in" id="pf-peso_obj" type="number" inputmode="decimal" value="${p.peso_obj ?? ''}"></label>
+      <label class="fl">kcal por día<input class="in" id="pf-kcal" type="number" inputmode="numeric" value="${p.kcal}"></label><label class="fl">Proteína (g/día)<input class="in" id="pf-prot" type="number" inputmode="numeric" value="${p.prot}"></label>
       <label class="fl">% carbohidratos<input class="in" id="pf-pct_c" type="number" inputmode="numeric" value="${p.pct_c}"></label><label class="fl">% grasa<input class="in" id="pf-pct_g" type="number" inputmode="numeric" value="${p.pct_g}"></label>
-      <label class="fl">Altura (cm)<input class="in" id="pf-altura" type="number" inputmode="numeric" value="${p.altura ?? ''}"></label><label class="fl">Pesos del gimnasio<select class="in" id="pf-unidad"><option value="kg" ${p.unidad === 'kg' ? 'selected' : ''}>kg</option><option value="lb" ${p.unidad === 'lb' ? 'selected' : ''}>lb</option></select></label></div>
+      <label class="fl">Peso objetivo (kg)<input class="in" id="pf-peso_obj" type="number" inputmode="decimal" value="${p.peso_obj ?? ''}"></label></div>
       <div class="xs mu" style="margin-top:6px">Con ${fmt(p.kcal)} kcal: carbohidratos ${goals().c} g y grasa ${goals().g} g por día.</div>
       <button class="btn full" style="margin-top:10px" data-a="saveProf">Guardar</button></section>
     <section class="card cmp"><div class="ch"><h2>No me gusta</h2><span class="r">el plan no los usa</span></div>
       <div class="dl">${dislikes().map((t, i) => `<span class="dk">${esc(t)}<button data-a="dislikeRm" data-i="${i}" aria-label="Quitar ${esc(t)}">×</button></span>`).join('') || '<span class="sm mu">Nada todavía. También te lo pregunto cuando quitás un ingrediente de un plato.</span>'}</div>
       <div class="row" style="margin-top:8px"><input class="in sp" id="dl-in" placeholder="Ej. brócoli, atún, champiñones" style="height:36px" ${has ? '' : 'disabled'}><button class="btn alt sm" style="height:36px" data-a="dislikeAddIn" ${has ? '' : 'disabled'}>Agregar</button></div></section>
-    <section class="card row"><div class="sp"><b>Balanza Renpho</b><div class="xs mu">Peso automático con un Atajo de iPhone</div></div><button class="btn alt sm" data-a="renpho">Configurar</button></section>
-    <section class="card"><div class="ch"><h2>Cuenta</h2></div><div class="grid2"><button class="btn alt" data-a="chPass">Cambiar contraseña</button><button class="btn danger" data-a="logout">Cerrar sesión</button></div></section>`;
+`;
 }
 
 /* ---------- generar el plan semanal ---------- */
@@ -891,7 +905,9 @@ function dislikeSheet(t) {
 const A = {
   tab: el => { const v = el.dataset.v || el.dataset.tab; if (v === 'comidas') S.q = ''; go(v); if (v === 'foto' && !S.foto) A.pickPhoto(); },
   go: el => { const v = el.dataset.v; if (S.view === 'editor' || (S.view === 'foto' && v === 'hoy')) return cancelDraft(); go(v); },
-  perfil: () => { if (S.view !== 'perfil') S.back = S.view; go('perfil'); },
+  perfil: () => { S.ptab = 'objetivos'; go('perfil'); },
+  ptab: el => { S.ptab = el.dataset.v; render(); window.scrollTo(0, 0); },
+  saveAj: async () => { const n = $('aj-altura').value.trim(); const { data, error } = await sb.from('profiles').update({ nombre: $('aj-nombre').value.trim(), altura: n === '' ? null : +n }).eq('user_id', S.user.id).select().single(); if (await dbErr(error)) return; S.prof = data; toast('Guardado'); render(); },
   closeSheet,
   day: el => { const n = +el.dataset.n, d = addDays(S.day, n); if (d > todayS()) return; S.day = d; if (d < S.mealsFrom) loadMeals(addDays(d, -30)).then(render); render(); },
   filt: el => { S.filt = el.dataset.v; render(); },
@@ -1137,7 +1153,7 @@ const A = {
   saveProf: async () => {
     const v = id => $('pf-' + id).value.trim(), n = id => v(id) === '' ? null : Number(v(id).replace(',', '.'));
     const pc = n('pct_c') ?? 40, pg = n('pct_g') ?? 20;
-    const row = { nombre: v('nombre'), kcal: n('kcal') || 1600, prot: n('prot') || 160, pct_c: pc, pct_g: pg, pct_p: Math.max(0, 100 - pc - pg), peso_obj: n('peso_obj'), altura: n('altura'), unidad: v('unidad') };
+    const row = { kcal: n('kcal') || 1600, prot: n('prot') || 160, pct_c: pc, pct_g: pg, pct_p: Math.max(0, 100 - pc - pg), peso_obj: n('peso_obj') };
     const { data, error } = await sb.from('profiles').update(row).eq('user_id', S.user.id).select().single(); if (await dbErr(error)) return;
     S.prof = data; toast('Objetivos guardados'); render();
   },
