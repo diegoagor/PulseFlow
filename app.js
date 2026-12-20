@@ -225,7 +225,7 @@ function ring(left, goal) {
 const mbar = (l, v, g, col) => `<div><div class="row" style="justify-content:space-between;font-size:11.5px"><span class="i2">${l}</span><span><b>${r0(v)}</b><span class="mu"> / ${g} g</span></span></div><div class="bar"><i style="width:${Math.min(100, v / g * 100).toFixed(0)}%;background:${col}"></i></div></div>`;
 
 /* ---------- cabecera y navegación ---------- */
-const avatar = () => `<button class="av" data-a="perfil" aria-label="Perfil">${esc((S.prof?.nombre || S.user?.email || '?')[0].toUpperCase())}</button>`;
+const avatar = () => `<button class="av" data-a="perfil" aria-label="Perfil y objetivos" title="Perfil y objetivos">${esc((S.prof?.nombre || S.user?.email || '?')[0].toUpperCase())}<i aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></i></button>`;
 function head(title, sub, right = '', back = null) {
   $('h-left').innerHTML = (back ? `<button class="back" data-a="go" data-v="${back}" aria-label="Volver">‹</button>` : avatar()) + `<div style="min-width:0"><h1>${esc(title)}</h1><div class="sub">${sub}</div></div>`;
   $('h-right').innerHTML = right;
@@ -273,7 +273,7 @@ function vHoy() {
   return `<section class="card hl cmp"><div class="row" style="gap:12px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:5px">
       <div class="row" style="justify-content:space-between;font-size:11.5px"><span class="mu">Comido <b style="color:var(--ink)">${fmt(t.kcal)}</b> / ${fmt(G.kcal)}</span><span class="${st[1]}" style="font-weight:600">${st[0]}</span></div>
       ${mbar('Proteína', t.p, G.p, 'var(--p)')}${mbar('Carbohidratos', t.c, G.c, 'var(--c)')}${mbar('Grasa', t.g, G.g, 'var(--g)')}
-      ${pl.length ? `<div class="xs mu">Plan del ${DIAL[dow].toLowerCase()}: ${fmt(pk)} kcal · ${pl.length} ${pl.length === 1 ? 'plato' : 'platos'}</div>` : ''}</div></div></section>
+      <div class="row xs mu" style="justify-content:space-between"><span>${pl.length ? `Plan del ${DIAL[dow].toLowerCase()}: ${fmt(pk)} kcal` : ''}</span><a data-a="perfil">Objetivos ›</a></div></div></div></section>
     <div class="qa"><button class="btn" data-a="tab" data-v="foto">${ico.cam} Agregar comida por foto</button><button class="btn alt" data-a="toPlan">Plan semanal</button></div>
     ${!pl.length && isT ? `<section class="card cmp row nop"><div class="sp sm"><b>No tenés plan para el ${DIAL[dow].toLowerCase()}.</b> <span class="mu">Generalo con tus platos y tus objetivos.</span></div><button class="btn sm" data-a="genSheet">Generar semana</button></section>` : ''}
     <div class="ch" style="margin:4px 2px 0"><h2>Comidas</h2><span class="r">${ms.length} registradas${!moms.some(m => m[0] === 'snack') ? ' · <a data-a="addTo" data-m="snack">+ snack</a>' : ''}</span></div><div class="slots">${slots}</div>
@@ -308,7 +308,7 @@ function vPlan() {
   const days = `<div class="days">${DOW.map(d => { const k = planOf(d).reduce((a, p) => a + planT(p).kcal, 0); const td = d === new Date().getDay();
     return `<button class="${d === dow ? 'on' : ''}${td ? ' td' : ''}" data-a="pday" data-v="${d}"><b>${DIA[d]}</b><span>${k ? fmt(k) : '—'}</span></button>`; }).join('')}</div>`;
   const diff = t.kcal - G.kcal;
-  const sum = `<section class="card hl cmp"><div class="row" style="justify-content:space-between;align-items:baseline"><b style="font-size:13px">${DIAL[dow]}</b><span class="sm"><b>${fmt(t.kcal)}</b><span class="mu"> / ${fmt(G.kcal)} kcal</span> ${pl.length ? `<span class="${Math.abs(diff) <= 80 ? 'ok' : diff > 0 ? 'bad' : 'warn'}">${sgn(diff)}</span>` : ''}</span></div>
+  const sum = `<section class="card hl cmp"><div class="row" style="justify-content:space-between;align-items:baseline"><b style="font-size:13px">${DIAL[dow]} <a class="xs" style="font-weight:500;margin-left:6px" data-a="perfil">Objetivos ›</a></b><span class="sm"><b>${fmt(t.kcal)}</b><span class="mu"> / ${fmt(G.kcal)} kcal</span> ${pl.length ? `<span class="${Math.abs(diff) <= 80 ? 'ok' : diff > 0 ? 'bad' : 'warn'}">${sgn(diff)}</span>` : ''}</span></div>
     <div class="grid3 mini" style="margin-top:6px">${mini('Proteína', t.p, G.p, 'var(--p)')}${mini('Carbos', t.c, G.c, 'var(--c)')}${mini('Grasa', t.g, G.g, 'var(--g)')}</div>
     ${pl.length ? `<div class="xs mu" style="margin-top:6px">${planAdvice(t, G)}</div>` : ''}</section>`;
   const slots = MOM.map(([k, l]) => {
