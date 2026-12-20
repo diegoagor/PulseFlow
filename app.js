@@ -254,8 +254,9 @@ function vEditor() {
       <div class="grid3" style="margin-top:8px" id="ed-m"><div class="tile"><div class="l cp">Proteína</div><div class="v">${r0(t.p)} g</div></div><div class="tile"><div class="l cc">Carbohidratos</div><div class="v">${r0(t.c)} g</div></div><div class="tile"><div class="l cg">Grasa</div><div class="v">${r0(t.g)} g</div></div></div></section>
     <section class="card"><div class="ch"><h2>Ingredientes · ${dr.items.length}</h2><span class="r">tocá los gramos para escribirlos</span></div><div class="list">${itemsHtml(dr) || '<div class="empty">Agregá el primer alimento.</div>'}</div>
       <button class="btn alt full" style="margin-top:8px;justify-content:flex-start;color:var(--mu)" data-a="addFood">+ Agregar alimento (buscar o escanear código)</button></section>
-    ${isDish ? `<button class="btn full" data-a="saveDish">Guardar plato</button>` : `<section class="card"><div class="row" style="justify-content:space-between"><span class="i2">Porción</span><div class="seg">${[[0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2']].map(([v, l]) => `<button class="${dr.porcion == v ? 'on' : ''}" data-a="porc" data-v="${v}">${l}</button>`).join('')}</div></div>
-      <div class="grid2" style="margin-top:10px"><button class="btn alt" data-a="saveAsDish">Guardar como plato nuevo</button><button class="btn" data-a="saveMeal">${dr.id ? 'Guardar cambios' : 'Registrar en ' + momL(dr.momento)}</button></div>
+    ${isDish ? `<div class="grid2"><button class="btn alt" data-a="cancelDraft">Cancelar</button><button class="btn" data-a="saveDish">Guardar plato</button></div>` : `<section class="card"><div class="row" style="justify-content:space-between"><span class="i2">Porción</span><div class="seg">${[[0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2']].map(([v, l]) => `<button class="${dr.porcion == v ? 'on' : ''}" data-a="porc" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <button class="btn full" style="margin-top:10px" data-a="saveMeal">${dr.id ? 'Guardar cambios' : 'Registrar en ' + momL(dr.momento)}</button>
+      <div class="grid2" style="margin-top:8px"><button class="btn alt" data-a="cancelDraft">${dr.id ? 'Cancelar edición' : 'Cancelar'}</button><button class="btn alt" data-a="saveAsDish">Guardar como plato nuevo</button></div>
       ${dish ? `<div class="sm mu" style="margin-top:8px">${changed ? `El plato “${esc(dish.nombre)}” queda igual; este cambio es solo para esta comida. <a data-a="updDish">Actualizar también el plato</a>` : `Basado en tu plato “${esc(dish.nombre)}”. <a data-a="editDish" data-id="${dish.id}">Editar el plato</a>`}</div>` : ''}</section>`}`;
 }
 function refreshTotals() {
@@ -265,7 +266,15 @@ function refreshTotals() {
   const k = $('ed-k'); if (k) k.textContent = fmt(t.kcal);
   const m = $('ed-m'); if (m) m.innerHTML = `<div class="tile"><div class="l cp">Proteína</div><div class="v">${r0(t.p)} g</div></div><div class="tile"><div class="l cc">Carbohidratos</div><div class="v">${r0(t.c)} g</div></div><div class="tile"><div class="l cg">Grasa</div><div class="v">${r0(t.g)} g</div></div>`;
 }
-function openDraft(dr, back) { S.draft = Object.assign({ kind: 'meal', momento: S.momento || defMom(), fecha: S.day, porcion: 1, origen: 'plato', nombre: '', items: [] }, dr); S.back = back || S.view; go('editor'); }
+const snap = d => JSON.stringify([d.nombre, d.momento, d.porcion, cleanItems(d.items || []), d.foto || null, !!d.fotoData]);
+function openDraft(dr, back) { S.draft = Object.assign({ kind: 'meal', momento: S.momento || defMom(), fecha: S.day, porcion: 1, origen: 'plato', nombre: '', items: [] }, dr); S.draft._orig = snap(S.draft); S.back = back || S.view; go('editor'); }
+/* Cancelar: descarta el borrador (pide confirmación si hubo cambios). Nada se guarda hasta tocar Guardar. */
+function cancelDraft() {
+  const dr = S.draft;
+  if (dr && S.view !== 'foto' && dr._orig && snap(dr) !== dr._orig && !confirm('¿Descartar los cambios?')) return;
+  const back = S.view === 'foto' ? 'hoy' : (S.back || 'hoy');
+  S.draft = null; S.foto = null; go(back);
+}
 async function saveMeal(dr) {
   if (!dr.items.length) return toast('Agregá al menos un alimento', true);
   if (!(await flushDraftFoto(dr))) return false;
@@ -393,7 +402,8 @@ function vFoto() {
       <button class="btn alt full" style="margin-top:8px;justify-content:flex-start;color:var(--mu)" data-a="addFood">+ Agregar alimento que no detectó</button></section>
     ${sim ? `<section class="card row"><div class="sp sm">Se parece a tu plato <b>${esc(sim.nombre)}</b>${sim.usos ? ` (usado ${sim.usos} ${sim.usos === 1 ? 'vez' : 'veces'})` : ''}</div><button class="btn alt sm" data-a="useSim" data-id="${sim.id}">Usar mi plato</button></section>` : ''}
     <section class="card"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px"><span class="i2">Momento</span><div class="seg">${MOM.map(([k, l]) => `<button class="${dr.momento === k ? 'on' : ''}" data-a="fotoMom" data-v="${k}">${l.slice(0, 4)}</button>`).join('')}</div></div>
-      <div class="grid2" style="margin-top:10px"><button class="btn alt" data-a="saveAsDish">Guardar como plato</button><button class="btn" data-a="saveFoto">Registrar en ${momL(dr.momento)}</button></div></section>`;
+      <button class="btn full" style="margin-top:10px" data-a="saveFoto">Registrar en ${momL(dr.momento)}</button>
+      <div class="grid2" style="margin-top:8px"><button class="btn alt" data-a="cancelDraft">Descartar</button><button class="btn alt" data-a="saveAsDish">Guardar como plato</button></div></section>`;
 }
 
 /* ---------- CUERPO ---------- */
@@ -609,7 +619,7 @@ function vPerfil() {
 /* ---------- acciones ---------- */
 const A = {
   tab: el => { const v = el.dataset.v || el.dataset.tab; if (v === 'comidas') S.q = ''; go(v); if (v === 'foto' && !S.foto) A.pickPhoto(); },
-  go: el => { const v = el.dataset.v; if (S.view === 'foto' && v === 'hoy') { S.foto = null; S.draft = null; } go(v); },
+  go: el => { const v = el.dataset.v; if (S.view === 'editor' || (S.view === 'foto' && v === 'hoy')) return cancelDraft(); go(v); },
   perfil: () => { if (S.view !== 'perfil') S.back = S.view; go('perfil'); },
   closeSheet,
   day: el => { const n = +el.dataset.n, d = addDays(S.day, n); if (d > todayS()) return; S.day = d; if (d < S.mealsFrom) loadMeals(addDays(d, -30)).then(render); render(); },
@@ -626,6 +636,7 @@ const A = {
   repeatMeal: async el => { const m = S.meals.find(x => x.id === el.dataset.id); if (!m) return; const s = await saveMeal({ ...m, id: null, fecha: S.day, momento: S.momento || defMom() }); if (s) { toast(`${s.nombre} registrado`); go('hoy'); } },
   newFromFood: el => { const f = S.foods.find(x => x.id === el.dataset.id); if (f) openDraft({ nombre: '', items: [foodItem(f)] }); },
   newDish: () => openDraft({ kind: 'dish', items: [] }),
+  cancelDraft,
   editDish: el => { const d = S.dishes.find(x => x.id === el.dataset.id); if (d) openDraft({ kind: 'dish', id: d.id, nombre: d.nombre, foto: d.foto || null, items: JSON.parse(JSON.stringify(d.items)) }); },
   drFoto: () => $('f-dish').click(),
   drFotoRm: () => { const dr = S.draft; delete dr.fotoData; if (dr.foto) { dr.foto = null; dr.fotoRm = true; } render(); },
