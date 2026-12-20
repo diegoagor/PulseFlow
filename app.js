@@ -211,11 +211,11 @@ function mealRow(m) {
 function planRow(p, k, d) {
   const ds = dishOf(p.dish_id), x = planT(p), nv = variantsOf(ds).length;
   return `<div class="li pr"><div class="sp"><button class="tap" data-a="openPlan" data-id="${p.id}" data-m="${k}"><div class="nm"><span class="tag">plan</span> ${esc(ds.nombre)}${p.porcion != 1 ? ' <span class="mu">×' + porcL(+p.porcion) + '</span>' : ''}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}${nv > 1 ? ` · ${nv} variantes` : ''}</div></button><div class="why">${explain(ds.items, +p.porcion || 1, k, d)}</div></div>
-    <div class="col">${nv > 1 || ds.items.some(i => i.alts?.length) ? `<button class="ib" data-a="planSwapSheet" data-id="${p.id}" aria-label="Cambiar variante">${ico.swap}</button>` : ''}<button class="ok-b" data-a="logPlan" data-id="${p.id}" data-m="${k}" aria-label="Comí esto">${ico.check}</button></div></div>`;
+    <div class="col"><button class="ok-b" data-a="logPlan" data-id="${p.id}" data-m="${k}">${ico.check} Comí</button>${nv > 1 || ds.items.some(i => i.alts?.length) ? `<button class="sw-b" data-a="planSwapSheet" data-id="${p.id}">${ico.swap} Cambiar</button>` : ''}</div></div>`;
 }
 function sugRow(dish, k, d) {
   const x = tot(dish.items);
-  return `<div class="li pr"><div class="sp"><button class="tap" data-a="openDish" data-id="${dish.id}" data-m="${k}"><div class="nm"><span class="tag mu2">idea</span> ${esc(dish.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div></button><div class="why">${explain(dish.items, 1, k, d)}</div></div><div class="col"><button class="ok-b" data-a="logDish" data-id="${dish.id}" data-m="${k}" aria-label="Registrar">${ico.check}</button></div></div>`;
+  return `<div class="li pr"><div class="sp"><button class="tap" data-a="openDish" data-id="${dish.id}" data-m="${k}"><div class="nm"><span class="tag mu2">idea</span> ${esc(dish.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div></button><div class="why">${explain(dish.items, 1, k, d)}</div></div><div class="col"><button class="ok-b" data-a="logDish" data-id="${dish.id}" data-m="${k}">${ico.check} Comí</button></div></div>`;
 }
 function vHoy() {
   const d = S.day, G = goals(), t = dayTot(d), left = G.kcal - t.kcal, isT = d === todayS();
@@ -231,14 +231,14 @@ function vHoy() {
     const sk = list.reduce((a, m) => a + mealT(m).kcal, 0);
     let body = list.map(mealRow).join('') + pend.map(p => planRow(p, k, d)).join('');
     if (!list.length && !pend.length) { const sug = k !== 'snack' && suggest(k, left); body = sug ? sugRow(sug, k, d) : `<div class="empty sm">Sin registrar${pl.length ? '' : ' · armá tu <a data-a="toPlan">plan semanal</a>'}</div>`; }
-    return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="ib" data-a="fotoM" data-m="${k}" aria-label="Foto de ${l}">${ico.cam}</button><button class="ib acc" data-a="addTo" data-m="${k}" aria-label="Agregar a ${l}">+</button></div>${body}</div>`;
+    return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="ib" data-a="fotoM" data-m="${k}" aria-label="Foto de ${l}" title="Agregar por foto">${ico.cam}</button><button class="addb" data-a="addTo" data-m="${k}">+ Agregar</button></div>${body}</div>`;
   }).join('');
   return `<section class="card hl cmp"><div class="row" style="gap:12px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:5px">
       <div class="row" style="justify-content:space-between;font-size:11.5px"><span class="mu">Comido <b style="color:var(--ink)">${fmt(t.kcal)}</b> / ${fmt(G.kcal)}</span><span class="${st[1]}" style="font-weight:600">${st[0]}</span></div>
       ${mbar('Proteína', t.p, G.p, 'var(--p)')}${mbar('Carbohidratos', t.c, G.c, 'var(--c)')}${mbar('Grasa', t.g, G.g, 'var(--g)')}
       ${pl.length ? `<div class="xs mu">Plan del ${DIAL[dow].toLowerCase()}: ${fmt(pk)} kcal · ${pl.length} ${pl.length === 1 ? 'plato' : 'platos'}</div>` : ''}</div></div></section>
     <div class="qa"><button class="btn" data-a="tab" data-v="foto">${ico.cam} Agregar comida por foto</button><button class="btn alt" data-a="toPlan">Plan semanal</button></div>
-    <section class="card cmp"><div class="ch"><h2>Comidas</h2><span class="r">${ms.length} registradas${!moms.some(m => m[0] === 'snack') ? ' · <a data-a="addTo" data-m="snack">+ snack</a>' : ''}</span></div>${slots}</section>
+    <div class="ch" style="margin:4px 2px 0"><h2>Comidas</h2><span class="r">${ms.length} registradas${!moms.some(m => m[0] === 'snack') ? ' · <a data-a="addTo" data-m="snack">+ snack</a>' : ''}</span></div><div class="slots">${slots}</div>
     ${hoyEntreno()}`;
 }
 function suggest(k, left) {
@@ -275,15 +275,15 @@ function vPlan() {
     ${pl.length ? `<div class="xs mu" style="margin-top:6px">${planAdvice(t, G)}</div>` : ''}</section>`;
   const slots = MOM.map(([k, l]) => {
     const es = pl.filter(p => p.momento === k), sk = es.reduce((a, p) => a + planT(p).kcal, 0);
-    return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="ib acc" data-a="planAdd" data-m="${k}" aria-label="Agregar plato a ${l}">+</button></div>
+    return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="addb" data-a="planAdd" data-m="${k}">+ Agregar</button></div>
       ${es.map(p => { const ds = dishOf(p.dish_id), x = planT(p), vs = variantsOf(ds);
         return `<div class="li pe"><div class="sp"><button class="tap" data-a="editDish" data-id="${ds.id}"><div class="nm">${esc(ds.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div></button>
-          ${vs.length > 1 ? `<div class="vch">${vs.map(v => `<button class="chip xs2 ${v.id === ds.id ? 'on' : ''}" data-a="planVar" data-id="${p.id}" data-d="${v.id}">${esc(shortVar(v, vs))}${v.id !== ds.id ? ` <span class="${tot(v.items).kcal > tot(ds.items).kcal ? 'bad' : 'ok'}">${sgn((tot(v.items).kcal - tot(ds.items).kcal) * (+p.porcion || 1))}</span>` : ''}</button>`).join('')}</div>` : ''}</div>
-          <button class="chip xs2" data-a="planPorc" data-id="${p.id}" aria-label="Porción">×${porcL(+p.porcion || 1)}</button><button class="ib" data-a="planRm" data-id="${p.id}" aria-label="Quitar del plan">×</button></div>`; }).join('') || ''}</div>`;
+          ${vs.length > 1 ? `<div class="vch"><span class="vl">Variante</span>${vs.map(v => `<button class="vc ${v.id === ds.id ? 'on' : ''}" data-a="planVar" data-id="${p.id}" data-d="${v.id}">${v.id === ds.id ? '✓ ' : ''}${esc(shortVar(v, vs))}${v.id !== ds.id ? ` <small>${sgn((tot(v.items).kcal - tot(ds.items).kcal) * (+p.porcion || 1))} kcal</small>` : ''}</button>`).join('')}</div>` : ''}</div>
+          <div class="acts"><button class="pc" data-a="planPorc" data-id="${p.id}" aria-label="Cambiar porción"><small>Porción</small>×${porcL(+p.porcion || 1)}</button><button class="ib" data-a="planRm" data-id="${p.id}" aria-label="Quitar del plan" title="Quitar del plan">${ico.trash}</button></div></div>`; }).join('') || '<div class="empty sm">Nada planificado</div>'}</div>`;
   }).join('');
-  return days + sum + `<section class="card cmp">${slots}</section>
+  return days + sum + `<div class="slots">${slots}</div>
     <div class="grid2"><button class="btn alt" data-a="copyDay" ${pl.length ? '' : 'disabled'}>Copiar ${DIA[dow]} a otros días</button><button class="btn alt" data-a="ctab" data-v="compras">Lista de compras</button></div>
-    <div class="xs mu">Tocá un plato para editarlo. Con “×1” cambiás la porción. Si un plato tiene variantes (ej. con patata o boniato), elegís cuál va ese día y ves cuánto cambia.</div>`;
+    <div class="xs mu">Tocá un plato para editarlo. “Porción” cambia la cantidad (½ a 2). Si un plato tiene variantes, la marcada con ✓ es la de ese día; al lado de las otras ves cuántas kcal cambian.</div>`;
 }
 const mini = (l, v, g, col) => `<div><div class="xs mu">${l}</div><div class="sm"><b>${r0(v)}</b><span class="mu">/${g} g</span></div><div class="bar"><i style="width:${Math.min(100, v / g * 100).toFixed(0)}%;background:${v > g * 1.1 ? 'var(--bad)' : col}"></i></div></div>`;
 function shortVar(v, vs) {
