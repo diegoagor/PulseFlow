@@ -12,6 +12,7 @@ La versión anterior (Apps Script + Google Sheet) sigue entera en la rama [`apps
 | **Comidas** | Tus platos guardados, ordenados por cuántas veces los comiste, con filtros por momento y **+** para registrarlos de un toque. La búsqueda cubre platos y alimentos. Accesos a foto, código de barras y plato nuevo, y comidas recientes que no son platos para repetirlas. |
 | **Editar comida** | Cada ingrediente con sus gramos (− / + o escribiéndolos), sus kcal y macros. Agregar un alimento (catálogo, alimentos propios o código de barras), porción (½ a 2), guardar solo esa comida, guardarla como plato nuevo o actualizar el plato original. |
 | **Foto** (botón central) | Sacás la foto y Claude detecta los ingredientes, estima los gramos y los macros. Lo dudoso (confianza baja, aceite que no se ve) sale en naranja para revisar. Si se parece a uno de tus platos, te ofrece usarlo. |
+| **Fotos** | Cada plato y cada comida pueden tener su foto (editor → Agregar foto, o el 📷 al lado de un plato en Comidas). Se ven en miniatura en Hoy y en Comidas, y al tocarlas se agrandan. Una comida hecha con un plato muestra la foto del plato si no tiene una propia. La foto del plato analizado se guarda con la comida. Se guardan en un bucket privado de Supabase Storage. |
 | **Cuerpo** | Peso con gráfico de 30 días, tabla por semana (peso medio, cambio, kcal/día y entrenos), último InBody contra el anterior, carga de InBody por foto o a mano, peso a mano e historial. |
 | **Entreno** | Semana con lo hecho, la rutina que toca (por día fijo o rotación), sesión con series marcables, peso en lb o kg precargado de la última vez, temporizador de descanso, y series guardadas en el móvil si no hay conexión. Planes listos (Upper/Lower, Full body, PPL) y editor de rutinas. |
 | **Perfil** (avatar) | Objetivos (kcal, proteína, % de carbos y grasa, peso objetivo), unidad del gimnasio, balanza Renpho y cuenta. |
@@ -30,6 +31,9 @@ En **Authentication → URL Configuration**:
 - Redirect URLs: `https://diegoagor.github.io/PulseFlow/**`
 
 Opcional: en **Authentication → Sign In / Providers → Email**, desactivar *Confirm email* para que no haga falta confirmar el correo (el SMTP gratis de Supabase manda pocos emails por hora). Para **Google**, activá el proveedor con tu Client ID y Client Secret (se cargan en Supabase, no en este repo).
+
+### 3b. Fotos
+Si ya habías ejecutado `schema.sql` antes de que existieran las fotos, ejecutá también [`supabase/migrations/002_fotos.sql`](supabase/migrations/002_fotos.sql). Crea el bucket privado `fotos` y sus permisos.
 
 ### 4. Publicar
 En GitHub → **Settings → Pages** → *Deploy from a branch* → `main` / `(root)`. La app queda en `https://diegoagor.github.io/PulseFlow/`.

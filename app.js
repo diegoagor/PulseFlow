@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const C = window.PF_CONFIG || {};
 let sb = null, recovering = false;
 const S = { user: null, prof: null, foods: [], dishes: [], meals: [], mealsFrom: null, weights: [], inbody: [], routines: [], workouts: [], sets: [],
-  view: 'hoy', day: null, draft: null, back: 'hoy', foto: null, filt: 'frec', q: '', momento: null, cur: null, rEdit: null };
+  urls: {}, view: 'hoy', day: null, draft: null, back: 'hoy', foto: null, filt: 'frec', q: '', momento: null, cur: null, rEdit: null };
 
 /* ---------- utilidades ---------- */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -67,6 +67,37 @@ const dayMeals = s => S.meals.filter(m => m.fecha === s).sort((a, b) => MOM.find
 const dayTot = s => { const t = { kcal: 0, p: 0, c: 0, g: 0 }; dayMeals(s).forEach(m => { const x = mealT(m); for (const k in t) t[k] += x[k]; }); return t; };
 const foodItem = (f, gr) => ({ nombre: f.nombre, marca: f.marca || '', food_id: f.id, gr: gr ?? (Number(f.porcion) || 100), kcal: +f.kcal, p: +f.p, c: +f.c, g: +f.g });
 const cleanItems = items => items.map(it => ({ nombre: it.nombre, marca: it.marca || '', food_id: it.food_id || null, gr: r0(it.gr), kcal: +it.kcal || 0, p: +it.p || 0, c: +it.c || 0, g: +it.g || 0 }));
+/* ---------- fotos de comidas (Supabase Storage, bucket privado "fotos") ---------- */
+const fotoOf = m => m.foto || (m.dish_id && S.dishes.find(d => d.id === m.dish_id)?.foto) || null;
+const thumb = (path, size = 40) => path ? `<span class="thumb" role="button" aria-label="Ver foto" data-a="viewFoto" data-p="${esc(path)}" style="width:${size}px;height:${size}px">${S.urls[path] ? `<img src="${S.urls[path]}" alt="" loading="lazy">` : ''}</span>` : '';
+async function loadUrls(paths) {
+  const need = [...new Set(paths.filter(p => p && !S.urls[p]))]; if (!need.length) return;
+  const { data, error } = await sb.storage.from('fotos').createSignedUrls(need, 7 * 86400);
+  if (error) { console.error(error); return; }
+  (data || []).forEach(d => { if (d.signedUrl) S.urls[d.path] = d.signedUrl; });
+  if (S.prof) render();
+}
+async function uploadFoto(dataUrl) {
+  const blob = await (await fetch(dataUrl)).blob();
+  const path = `${S.user.id}/${uuid()}.jpg`;
+  const { error } = await sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+  if (error) { toast('No se pudo subir la foto' + (/bucket/i.test(error.message) ? ': falta ejecutar supabase/migrations/002_fotos.sql' : ': ' + error.message), true); return null; }
+  S.urls[path] = dataUrl; return path;
+}
+/* Sube la foto pendiente del borrador (si hay) y deja su ruta en dr.foto. */
+async function flushDraftFoto(dr) {
+  if (dr.fotoData) { const p = await uploadFoto(dr.fotoData); if (!p) return false; dr.foto = p; delete dr.fotoData; }
+  return true;
+}
+function draftFotoHtml(dr) {
+  const dish = dr.dish_id && S.dishes.find(d => d.id === dr.dish_id);
+  const own = dr.fotoData || (dr.foto && S.urls[dr.foto]);
+  const inh = !own && !dr.fotoData && !dr.foto && dish?.foto && dr.kind !== 'dish' ? S.urls[dish.foto] : null;
+  const src = own || inh;
+  return `<div class="phbox">${src ? `<img src="${src}" alt="Foto de la comida" data-a="viewSrc">` : `<button class="phadd" data-a="drFoto">📷<span>Agregar foto</span></button>`}
+    ${src ? `<div class="phbar">${inh ? '<span class="xs mu">foto del plato</span>' : ''}<button class="btn alt sm" data-a="drFoto">${inh ? 'Foto propia' : 'Cambiar'}</button>${own ? '<button class="btn alt sm" data-a="drFotoRm">Quitar</button>' : ''}</div>` : ''}</div>`;
+}
+
 function searchFoods(q, n = 30) {
   const ts = norm(q).split(/\s+/).filter(Boolean); if (!ts.length) return [];
   return S.foods.filter(f => { const h = norm(f.nombre + ' ' + f.marca); return ts.every(t => h.includes(t)); })
@@ -121,7 +152,7 @@ function head(title, sub, right = '', back = null) {
   $('h-right').innerHTML = right;
 }
 const TABOF = { hoy: 'hoy', comidas: 'comidas', editor: 'comidas', foto: 'foto', cuerpo: 'cuerpo', entreno: 'entreno', rutinas: 'entreno', perfil: '' };
-function go(v) { S.view = v; render(); window.scrollTo(0, 0); }
+function go(v) { closeSheet(); S.view = v; render(); window.scrollTo(0, 0); }
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === TABOF[S.view]));
   const fn = { hoy: vHoy, comidas: vComidas, editor: vEditor, foto: vFoto, cuerpo: vCuerpo, entreno: vEntreno, rutinas: vRutinas, perfil: vPerfil }[S.view] || vHoy;
@@ -138,11 +169,11 @@ function vHoy() {
   const ms = dayMeals(d);
   const slots = MOM.slice(0, 4).map(([k, l]) => {
     const list = ms.filter(m => m.momento === k);
-    if (list.length) return list.map(m => { const x = mealT(m); return `<button class="li" data-a="editMeal" data-id="${m.id}"><div class="sp"><div class="nm">${l} <span class="mu" style="font-weight:400">· ${hhmm(m.created_at)}</span></div><div class="de">${esc(m.nombre || m.items.map(i => i.nombre).join(', '))}${m.porcion != 1 ? ' · ×' + fmt(m.porcion, 2).replace(/,?0+$/, '') : ''}</div></div><div><div class="kc">${fmt(x.kcal)} <small>kcal</small></div><div class="xs" style="text-align:right">${macs(x)}</div></div></button>`; }).join('');
+    if (list.length) return list.map(m => { const x = mealT(m); return `<button class="li" data-a="editMeal" data-id="${m.id}">${thumb(fotoOf(m), 36)}<div class="sp"><div class="nm">${l} <span class="mu" style="font-weight:400">· ${hhmm(m.created_at)}</span></div><div class="de">${esc(m.nombre || m.items.map(i => i.nombre).join(', '))}${m.porcion != 1 ? ' · ×' + fmt(m.porcion, 2).replace(/,?0+$/, '') : ''}</div></div><div><div class="kc">${fmt(x.kcal)} <small>kcal</small></div><div class="xs" style="text-align:right">${macs(x)}</div></div></button>`; }).join('');
     const sug = suggest(k, left);
     return `<div class="li"><div class="sp"><div class="nm">${l}</div><div class="de">${sug ? `Sugerido: <a data-a="logDish" data-id="${sug.id}" data-m="${k}">${esc(sug.nombre)}</a> (${fmt(tot(sug.items).kcal)} kcal)` : 'Sin registrar'}</div></div><button class="btn alt sm" data-a="fotoM" data-m="${k}" aria-label="Foto">📷</button><button class="btn sm" data-a="addTo" data-m="${k}">+ Agregar</button></div>`;
   }).join('');
-  const snacks = ms.filter(m => m.momento === 'snack').map(m => { const x = mealT(m); return `<button class="li" data-a="editMeal" data-id="${m.id}"><div class="sp"><div class="nm">Snack <span class="mu" style="font-weight:400">· ${hhmm(m.created_at)}</span></div><div class="de">${esc(m.nombre)}</div></div><div class="kc">${fmt(x.kcal)} <small>kcal</small></div></button>`; }).join('');
+  const snacks = ms.filter(m => m.momento === 'snack').map(m => { const x = mealT(m); return `<button class="li" data-a="editMeal" data-id="${m.id}">${thumb(fotoOf(m), 36)}<div class="sp"><div class="nm">Snack <span class="mu" style="font-weight:400">· ${hhmm(m.created_at)}</span></div><div class="de">${esc(m.nombre)}</div></div><div class="kc">${fmt(x.kcal)} <small>kcal</small></div></button>`; }).join('');
   return `<section class="card hl"><div class="row" style="gap:14px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:7px">
       <div class="row" style="justify-content:space-between;font-size:11.5px"><span class="mu">Comido <b style="color:var(--ink)">${fmt(t.kcal)}</b> de ${fmt(G.kcal)} kcal</span><span class="${st[1]}" style="font-weight:600">${st[0]}</span></div>
       ${mbar('Proteína', t.p, G.p, 'var(--p)')}${mbar('Carbohidratos', t.c, G.c, 'var(--c)')}${mbar('Grasa', t.g, G.g, 'var(--g)')}</div></div></section>
@@ -183,7 +214,7 @@ function vComidas() {
   if (S.filt !== 'frec') ds = ds.filter(d => d.momento === S.filt);
   if (q) ds = ds.filter(d => norm(d.nombre + ' ' + d.items.map(i => i.nombre).join(' ')).includes(norm(q)));
   ds.sort((a, b) => b.usos - a.usos || a.nombre.localeCompare(b.nombre));
-  const dl = ds.map(d => { const t = tot(d.items); return `<div class="li"><button class="sp" style="background:none;border:0;padding:0;text-align:left;min-width:0" data-a="openDish" data-id="${d.id}"><div class="nm">${esc(d.nombre)}</div><div class="de">${d.items.length} ingredientes · ${fmt(t.gr)} g${d.usos ? ' · ' + d.usos + (d.usos === 1 ? ' vez' : ' veces') : ''}</div></button><div><div class="kc">${fmt(t.kcal)} <small>kcal</small></div><div class="xs" style="text-align:right">${macs(t)}</div></div><button class="plus" data-a="logDish" data-id="${d.id}" data-m="${m}" aria-label="Registrar">+</button></div>`; }).join('');
+  const dl = ds.map(d => { const t = tot(d.items); return `<div class="li">${d.foto ? thumb(d.foto, 40) : `<span class="thumb ph" role="button" aria-label="Agregar foto" data-a="dishFoto" data-id="${d.id}" style="width:40px;height:40px">📷</span>`}<button class="sp" style="background:none;border:0;padding:0;text-align:left;min-width:0" data-a="openDish" data-id="${d.id}"><div class="nm">${esc(d.nombre)}</div><div class="de">${d.items.length} ingredientes · ${fmt(t.gr)} g${d.usos ? ' · ' + d.usos + (d.usos === 1 ? ' vez' : ' veces') : ''}</div></button><div><div class="kc">${fmt(t.kcal)} <small>kcal</small></div><div class="xs" style="text-align:right">${macs(t)}</div></div><button class="plus" data-a="logDish" data-id="${d.id}" data-m="${m}" aria-label="Registrar">+</button></div>`; }).join('');
   const fs = q ? searchFoods(q, 15) : [];
   const fl = fs.map(f => `<button class="li" data-a="newFromFood" data-id="${f.id}"><div class="sp"><div class="nm">${esc(f.nombre)}</div><div class="de">${esc(f.marca ? f.marca + ' · ' : '')}${fmt(f.kcal)} kcal/100 g · porción ${fmt(f.porcion)} g</div></div><span class="plus" aria-hidden="true">+</span></button>`).join('');
   return `<input class="in" placeholder="Buscar plato, receta o alimento" value="${esc(S.q)}" data-in="q" autocomplete="off">
@@ -197,7 +228,7 @@ function recentMeals() {
   const seen = new Set(), out = [];
   S.meals.slice().sort((a, b) => a.created_at < b.created_at ? 1 : -1).forEach(m => { const k = norm(m.nombre); if (!m.dish_id && k && !seen.has(k) && out.length < 5) { seen.add(k); out.push(m); } });
   if (!out.length) return '';
-  return `<section class="card"><div class="ch"><h2>Comidas recientes sin plato</h2><span class="r">repetir o guardar</span></div><div class="list">${out.map(m => { const t = mealT(m); return `<div class="li"><div class="sp"><div class="nm">${esc(m.nombre)}</div><div class="de">${dateLbl(m.fecha)} · ${m.origen === 'foto' ? 'desde foto' : m.items.length + ' ingredientes'}</div></div><div class="kc">${fmt(t.kcal)} <small>kcal</small></div><button class="plus" data-a="repeatMeal" data-id="${m.id}" aria-label="Repetir">+</button></div>`; }).join('')}</div></section>`;
+  return `<section class="card"><div class="ch"><h2>Comidas recientes sin plato</h2><span class="r">repetir o guardar</span></div><div class="list">${out.map(m => { const t = mealT(m); return `<div class="li">${thumb(m.foto, 36)}<div class="sp"><div class="nm">${esc(m.nombre)}</div><div class="de">${dateLbl(m.fecha)} · ${m.origen === 'foto' ? 'desde foto' : m.items.length + ' ingredientes'}</div></div><div class="kc">${fmt(t.kcal)} <small>kcal</small></div><button class="plus" data-a="repeatMeal" data-id="${m.id}" aria-label="Repetir">+</button></div>`; }).join('')}</div></section>`;
 }
 
 /* ---------- EDITOR de comida o plato ---------- */
@@ -216,7 +247,7 @@ function vEditor() {
   const isDish = dr.kind === 'dish';
   head(isDish ? (dr.id ? 'Editar plato' : 'Plato nuevo') : (dr.id ? 'Editar comida' : 'Nueva comida'), isDish ? 'se guarda en Mis platos' : dayLbl(dr.fecha), dr.id ? `<button class="btn danger sm" data-a="delDraft">Borrar</button>` : '', S.back);
   const changed = dish && JSON.stringify(cleanItems(dr.items)) !== JSON.stringify(cleanItems(dish.items));
-  return `<section class="card hl"><div class="row" style="align-items:flex-start"><div class="sp">
+  return `${draftFotoHtml(dr)}<section class="card hl"><div class="row" style="align-items:flex-start"><div class="sp">
       ${isDish ? '' : `<select class="in" style="height:28px;width:auto;padding:0 6px;font-size:11.5px;margin-bottom:4px" data-ch="drMom">${MOM.map(([k, l]) => `<option value="${k}" ${k === dr.momento ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
       <input class="in" style="height:32px;font-weight:600;font-size:14px;padding:0 8px" value="${esc(dr.nombre)}" placeholder="Nombre (ej. Pollo, arroz y pimientos)" data-in="drName"></div>
       <div style="text-align:right;margin-left:10px"><span class="big" id="ed-k">${fmt(t.kcal)}</span> <span class="sm mu">kcal</span><div class="xs mu">${fmt(t.gr)} g en total</div></div></div>
@@ -225,7 +256,7 @@ function vEditor() {
       <button class="btn alt full" style="margin-top:8px;justify-content:flex-start;color:var(--mu)" data-a="addFood">+ Agregar alimento (buscar o escanear código)</button></section>
     ${isDish ? `<button class="btn full" data-a="saveDish">Guardar plato</button>` : `<section class="card"><div class="row" style="justify-content:space-between"><span class="i2">Porción</span><div class="seg">${[[0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2']].map(([v, l]) => `<button class="${dr.porcion == v ? 'on' : ''}" data-a="porc" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div class="grid2" style="margin-top:10px"><button class="btn alt" data-a="saveAsDish">Guardar como plato nuevo</button><button class="btn" data-a="saveMeal">${dr.id ? 'Guardar cambios' : 'Registrar en ' + momL(dr.momento)}</button></div>
-      ${dish ? `<div class="sm mu" style="margin-top:8px">${changed ? `El plato “${esc(dish.nombre)}” queda igual; este cambio es solo para esta comida. <a data-a="updDish">Actualizar también el plato</a>` : `Basado en tu plato “${esc(dish.nombre)}”.`}</div>` : ''}</section>`}`;
+      ${dish ? `<div class="sm mu" style="margin-top:8px">${changed ? `El plato “${esc(dish.nombre)}” queda igual; este cambio es solo para esta comida. <a data-a="updDish">Actualizar también el plato</a>` : `Basado en tu plato “${esc(dish.nombre)}”. <a data-a="editDish" data-id="${dish.id}">Editar el plato</a>`}</div>` : ''}</section>`}`;
 }
 function refreshTotals() {
   const dr = S.draft; if (!dr) return;
@@ -237,7 +268,9 @@ function refreshTotals() {
 function openDraft(dr, back) { S.draft = Object.assign({ kind: 'meal', momento: S.momento || defMom(), fecha: S.day, porcion: 1, origen: 'plato', nombre: '', items: [] }, dr); S.back = back || S.view; go('editor'); }
 async function saveMeal(dr) {
   if (!dr.items.length) return toast('Agregá al menos un alimento', true);
+  if (!(await flushDraftFoto(dr))) return false;
   const row = { fecha: dr.fecha, momento: dr.momento, nombre: dr.nombre || dr.items.map(i => i.nombre).slice(0, 3).join(', '), dish_id: dr.dish_id || null, origen: dr.origen || 'plato', porcion: dr.porcion || 1, items: cleanItems(dr.items) };
+  if (dr.foto || dr.fotoRm) row.foto = dr.foto || null;
   const q = dr.id ? sb.from('meals').update(row).eq('id', dr.id).select().single() : sb.from('meals').insert(row).select().single();
   const { data, error } = await q; if (await dbErr(error)) return false;
   S.meals = S.meals.filter(m => m.id !== data.id).concat(data);
@@ -327,7 +360,7 @@ async function onPlatePhoto(file) {
   try {
     const { res } = await analyze(file, 'plato');
     S.foto.loading = false; S.foto.res = res;
-    S.draft = { kind: 'meal', momento: S.momento || defMom(), fecha: S.day, porcion: 1, origen: 'foto', nombre: res.nombre || '', items: (res.ingredientes || []).map(i => ({ nombre: i.nombre, gr: r0(i.gramos), kcal: +i.kcal_100g, p: +i.proteina_100g, c: +i.carbs_100g, g: +i.grasas_100g, conf: +i.confianza, vis: i.visible !== false })) };
+    S.draft = { kind: 'meal', fotoData: S.foto.img || undefined, momento: S.momento || defMom(), fecha: S.day, porcion: 1, origen: 'foto', nombre: res.nombre || '', items: (res.ingredientes || []).map(i => ({ nombre: i.nombre, gr: r0(i.gramos), kcal: +i.kcal_100g, p: +i.proteina_100g, c: +i.carbs_100g, g: +i.grasas_100g, conf: +i.confianza, vis: i.visible !== false })) };
   } catch (e) { S.foto.loading = false; S.foto.err = e.message; }
   if (S.view === 'foto') render();
 }
@@ -593,6 +626,13 @@ const A = {
   repeatMeal: async el => { const m = S.meals.find(x => x.id === el.dataset.id); if (!m) return; const s = await saveMeal({ ...m, id: null, fecha: S.day, momento: S.momento || defMom() }); if (s) { toast(`${s.nombre} registrado`); go('hoy'); } },
   newFromFood: el => { const f = S.foods.find(x => x.id === el.dataset.id); if (f) openDraft({ nombre: '', items: [foodItem(f)] }); },
   newDish: () => openDraft({ kind: 'dish', items: [] }),
+  editDish: el => { const d = S.dishes.find(x => x.id === el.dataset.id); if (d) openDraft({ kind: 'dish', id: d.id, nombre: d.nombre, foto: d.foto || null, items: JSON.parse(JSON.stringify(d.items)) }); },
+  drFoto: () => $('f-dish').click(),
+  drFotoRm: () => { const dr = S.draft; delete dr.fotoData; if (dr.foto) { dr.foto = null; dr.fotoRm = true; } render(); },
+  dishFoto: el => { S.fotoFor = el.dataset.id; $('f-dish').click(); },
+  viewSrc: el => sheet(`<img src="${el.src}" alt="" style="width:100%;border-radius:12px"><button class="btn alt full" data-a="closeSheet">Cerrar</button>`),
+  viewFoto: el => { const p = el.dataset.p, u = S.urls[p]; if (!u) return; const d = S.dishes.find(x => x.foto === p);
+    sheet(`<img src="${u}" alt="" style="width:100%;border-radius:12px;max-height:70vh;object-fit:contain;background:#000">${d ? `<div class="row"><b class="sp">${esc(d.nombre)}</b><span class="mu">${fmt(tot(d.items).kcal)} kcal</span></div><div class="grid2"><button class="btn alt" data-a="editDish" data-id="${d.id}">Editar plato</button><button class="btn" data-a="logDish" data-id="${d.id}" data-m="${S.momento || defMom()}">Registrar</button></div>` : '<button class="btn alt full" data-a="closeSheet">Cerrar</button>'}`); },
   gr: el => { const it = S.draft.items[+el.dataset.i]; const g = Number(it.gr) || 0; const st = g < 30 ? 5 : 10; it.gr = Math.max(0, Math.round((g + st * +el.dataset.n) / st) * st); const inp = el.parentNode.querySelector('input'); if (inp) inp.value = it.gr; refreshTotals(); },
   rmItem: el => { S.draft.items.splice(+el.dataset.i, 1); render(); },
   porc: el => { S.draft.porcion = +el.dataset.v; render(); },
@@ -613,16 +653,20 @@ const A = {
   saveAsDish: async () => {
     const dr = S.draft; if (!dr.items.length) return toast('Agregá al menos un alimento', true);
     const nombre = (dr.nombre || '').trim() || prompt('Nombre del plato'); if (!nombre) return;
-    const d = await saveDishRow({ nombre, momento: dr.momento || null, items: cleanItems(dr.items) }); if (!d) return;
+    if (!(await flushDraftFoto(dr))) return;
+    const row = { nombre, momento: dr.momento || null, items: cleanItems(dr.items) }; if (dr.foto) row.foto = dr.foto;
+    const d = await saveDishRow(row); if (!d) return;
     dr.dish_id = d.id; dr.nombre = nombre; toast(`Plato “${nombre}” guardado`); render();
   },
   saveDish: async () => {
     const dr = S.draft; if (!dr.items.length) return toast('Agregá al menos un alimento', true);
     if (!dr.nombre.trim()) return toast('Poné un nombre al plato', true);
-    const d = await saveDishRow({ nombre: dr.nombre.trim(), items: cleanItems(dr.items) }, dr.id); if (!d) return;
+    if (!(await flushDraftFoto(dr))) return;
+    const row = { nombre: dr.nombre.trim(), items: cleanItems(dr.items) }; if (dr.foto || dr.fotoRm) row.foto = dr.foto || null;
+    const d = await saveDishRow(row, dr.id); if (!d) return;
     toast('Plato guardado'); S.draft = null; go('comidas');
   },
-  updDish: async () => { const dr = S.draft; const d = await saveDishRow({ items: cleanItems(dr.items) }, dr.dish_id); if (d) { toast(`Plato “${d.nombre}” actualizado`); render(); } },
+  updDish: async () => { const dr = S.draft; if (!(await flushDraftFoto(dr))) return; const row = { items: cleanItems(dr.items) }; if (dr.foto) row.foto = dr.foto; const d = await saveDishRow(row, dr.dish_id); if (d) { toast(`Plato “${d.nombre}” actualizado`); render(); } },
   delDraft: async () => {
     const dr = S.draft; if (!confirm(dr.kind === 'dish' ? '¿Borrar este plato?' : '¿Borrar esta comida?')) return;
     const { error } = await sb.from(dr.kind === 'dish' ? 'dishes' : 'meals').delete().eq('id', dr.id); if (await dbErr(error, 'No se pudo borrar')) return;
@@ -736,6 +780,12 @@ document.addEventListener('change', e => {
   else if (k === 'drMom') { S.draft.momento = t.value; render(); }
   else if (k === 'rDia') { const r = S.routines.find(x => x.id === t.dataset.id); r.dia = t.value === '' ? null : +t.value; saveRoutineSoon(r); }
 });
+$('f-dish').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const data = await shrink(f, 1024).catch(() => null); if (!data) return toast('No se pudo abrir la foto', true);
+  if (S.fotoFor) { const id = S.fotoFor; S.fotoFor = null; toast('Subiendo foto…'); const p = await uploadFoto(data); if (!p) return; const d = await saveDishRow({ foto: p }, id); if (d) { toast('Foto guardada'); render(); } return; }
+  if (S.draft) { S.draft.fotoData = data; delete S.draft.fotoRm; render(); }
+};
 $('f-photo').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) onPlatePhoto(f); };
 $('f-inbody').onchange = async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -754,7 +804,7 @@ $('f-code').onchange = async e => {
 async function loadMeals(from) {
   const { data, error } = await sb.from('meals').select('*').gte('fecha', from).order('created_at');
   if (error) return dbErr(error, 'No se pudieron leer las comidas');
-  const ids = new Set(S.meals.map(m => m.id)); S.meals = S.meals.concat((data || []).filter(m => !ids.has(m.id)));
+  const ids = new Set(S.meals.map(m => m.id)); S.meals = S.meals.concat((data || []).filter(m => !ids.has(m.id))); if (S.prof) loadUrls((data || []).map(m => m.foto));
   S.mealsFrom = S.mealsFrom && S.mealsFrom < from ? S.mealsFrom : from;
 }
 async function loadAll() {
@@ -832,7 +882,7 @@ async function enter(user) {
   if (S.user?.id === user.id && S.prof) return;
   S.user = user; S.day = todayS(); S.view = 'hoy';
   show('s-load');
-  if (await loadAll()) { show('s-app'); render(); } else show('s-auth');
+  if (await loadAll()) { show('s-app'); render(); loadUrls(S.dishes.map(d => d.foto).concat(S.meals.map(m => m.foto))); } else show('s-auth');
 }
 function boot() {
   if (!C.supabaseUrl || !C.supabaseKey || !window.supabase) { show('s-setup'); return; }
