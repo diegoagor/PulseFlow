@@ -99,10 +99,11 @@ Deno.serve(async (req) => {
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({
       model: Deno.env.get('CLAUDE_MODEL') || 'claude-sonnet-5-5',
-      max_tokens: 1500,
-      system: SYSTEM[tipo],
+      max_tokens: 4000,
+      system: `${SYSTEM[tipo]}\n\nRespondé siempre llamando a la herramienta ${tool.name}, sin texto aparte.`,
       tools: [tool],
-      tool_choice: { type: 'tool', name: tool.name },
+      // "auto": algunos modelos no aceptan forzar la herramienta (type "tool" o "any").
+      tool_choice: { type: 'auto' },
       messages: [{
         role: 'user',
         content: [
@@ -114,7 +115,14 @@ Deno.serve(async (req) => {
   });
   const out = await r.json();
   if (!r.ok) return json({ error: out?.error?.message || 'Error de la API de Claude' }, 502);
-  const res = (out.content || []).find((c: { type: string }) => c.type === 'tool_use')?.input;
+  const blocks = (out.content || []) as { type: string; input?: unknown; text?: string }[];
+  let res = blocks.find((c) => c.type === 'tool_use')?.input;
+  if (!res) {
+    // Si el modelo contestó en texto, intento sacar el JSON de la respuesta.
+    const txt = blocks.filter((c) => c.type === 'text').map((c) => c.text || '').join('\n');
+    const m = txt.match(/\{[\s\S]*\}/);
+    if (m) { try { res = JSON.parse(m[0]); } catch { /* sin JSON válido */ } }
+  }
   await admin.from('ai_log').insert({ user_id: uid, tipo, tokens_in: out.usage?.input_tokens, tokens_out: out.usage?.output_tokens });
   if (!res) return json({ error: 'No pude leer la foto. Probá con otra.' }, 502);
   return json({ tipo, resultado: res });
