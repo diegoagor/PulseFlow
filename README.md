@@ -8,12 +8,12 @@ La versión anterior (Apps Script + Google Sheet) sigue entera en la rama [`apps
 
 | Pestaña | Qué hace |
 | --- | --- |
-| **Hoy** | Anillo con las kcal que quedan, barras de proteína, carbohidratos y grasa contra tus objetivos, y las comidas del día por momento. A un momento vacío le sugiere uno de tus platos que entre en lo que te queda. Abajo: entreno de hoy (Empezar/Continuar) y peso con su tendencia. Las flechas cambian de día. |
-| **Comidas** | Tus platos guardados, ordenados por cuántas veces los comiste, con filtros por momento y **+** para registrarlos de un toque. La búsqueda cubre platos y alimentos. Accesos a foto, código de barras y plato nuevo, y comidas recientes que no son platos para repetirlas. |
-| **Editar comida** | Cada ingrediente con sus gramos (− / + o escribiéndolos), sus kcal y macros. Agregar un alimento (catálogo, alimentos propios o código de barras), porción (½ a 2), guardar solo esa comida, guardarla como plato nuevo o actualizar el plato original. |
+| **Hoy** | Anillo con las kcal que quedan y barras de macros. Cada momento muestra lo registrado (con botón para borrar y deshacer) y, si falta, el plato del **plan semanal** con un texto que explica qué aporta frente a lo que te falta y un consejo. ✓ lo registra en un toque; ⇄ elige otra variante. Botón rápido **Agregar comida por foto** y entreno de hoy en una línea. |
+| **Comidas** | Tres pestañas. **Plan semanal**: plantilla de lunes a domingo por momento, con kcal y macros del día contra tus objetivos, porción por plato, variantes y "copiar a otros días". **Platos**: tus platos con búsqueda, foto, código y plato nuevo. **Compras**: ingredientes del plan para los próximos 3, 5 o 7 días con cantidades sumadas (y el equivalente en crudo de arroz, pasta y legumbres), para tildar y copiar. |
+| **Editar comida** | Cada ingrediente con sus gramos (− / + o escribiéndolos), sus kcal y macros. Agregar un alimento (catálogo, alimentos propios o código de barras), porción (½ a 2), guardar solo esa comida, guardarla como plato nuevo o actualizar el plato original.. Cada ingrediente tiene **alternativas** (⇄): por ejemplo boniato en vez de patata, con la diferencia de kcal y macros y los gramos para igualar kcal. Un plato puede tener **variantes** (otras versiones) que se eligen en el plan. |
 | **Foto** (botón central) | Sacás la foto y Claude detecta los ingredientes, estima los gramos y los macros. Lo dudoso (confianza baja, aceite que no se ve) sale en naranja para revisar. Si se parece a uno de tus platos, te ofrece usarlo. |
 | **Fotos** | Cada plato y cada comida pueden tener su foto (editor → Agregar foto, o el 📷 al lado de un plato en Comidas). Se ven en miniatura en Hoy y en Comidas, y al tocarlas se agrandan. Una comida hecha con un plato muestra la foto del plato si no tiene una propia. La foto del plato analizado se guarda con la comida. Se guardan en un bucket privado de Supabase Storage. |
-| **Cuerpo** | Peso con gráfico de 30 días, tabla por semana (peso medio, cambio, kcal/día y entrenos), último InBody contra el anterior, carga de InBody por foto o a mano, peso a mano e historial. |
+| **Cuerpo** | Peso con gráfico de 30 días, tabla por semana (peso medio, cambio, kcal/día y entrenos), último InBody contra el anterior, carga de InBody por foto o a mano, peso a mano e historial.. **Tendencia semanal** (kg/semana de los últimos 21 días), proyección a tu peso objetivo y gasto real estimado. |
 | **Entreno** | Semana con lo hecho, la rutina que toca (por día fijo o rotación), sesión con series marcables, peso en lb o kg precargado de la última vez, temporizador de descanso, y series guardadas en el móvil si no hay conexión. Planes listos (Upper/Lower, Full body, PPL) y editor de rutinas. |
 | **Perfil** (avatar) | Objetivos (kcal, proteína, % de carbos y grasa, peso objetivo), unidad del gimnasio, balanza Renpho y cuenta. |
 
@@ -34,6 +34,9 @@ Opcional: en **Authentication → Sign In / Providers → Email**, desactivar *C
 
 ### 3b. Fotos
 Si ya habías ejecutado `schema.sql` antes de que existieran las fotos, ejecutá también [`supabase/migrations/002_fotos.sql`](supabase/migrations/002_fotos.sql). Crea el bucket privado `fotos` y sus permisos.
+
+### 3c. Plan semanal y variantes
+Si ya habías ejecutado `schema.sql` antes, ejecutá también [`supabase/migrations/003_plan.sql`](supabase/migrations/003_plan.sql). Crea la tabla `plan` y la columna `grupo` de los platos.
 
 ### 4. Publicar
 En GitHub → **Settings → Pages** → *Deploy from a branch* → `main` / `(root)`. La app queda en `https://diegoagor.github.io/PulseFlow/`.
