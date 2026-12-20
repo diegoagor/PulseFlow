@@ -85,6 +85,42 @@ const ico = { cam: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" 
   swap: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/></svg>',
   trash: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
   check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>' };
+/* ---------- no me gusta, momento de cada plato ---------- */
+const dislikes = () => Array.isArray(S.prof?.no_gusta) ? S.prof.no_gusta : [];
+const dislikeIn = d => { const ts = dislikes().map(norm).filter(Boolean); if (!ts.length || !d) return null; for (const it of d.items) { const n = norm(it.nombre); const t = ts.find(x => n.includes(x)); if (t) return dislikes()[ts.indexOf(t)]; } return null; };
+const baseName = n => { let s = String(n || '').toLowerCase(); for (const c of [',', ' a la ', ' al ', ' cocid', ' asad', ' hervid', ' frit', ' saltead', ' en ', ' con ', ' (']) { const i = s.indexOf(c); if (i > 2) s = s.slice(0, i); } return s.trim(); };
+function momHist() {
+  const h = {}; S.meals.forEach(m => { if (!m.dish_id) return; const d = dishOf(m.dish_id); const k = d?.grupo || m.dish_id; (h[k] = h[k] || {})[m.momento] = (h[k][m.momento] || 0) + 1; }); return h;
+}
+/* ¿El plato va en ese momento? Por su momento guardado, o porque ya lo comiste en ese momento. */
+function fitsMom(d, k, H) {
+  if (d.momento) return d.momento === k;
+  const h = H[d.grupo || d.id]; if (h) { const best = Object.entries(h).sort((a, b) => b[1] - a[1])[0][0]; return h[k] > 0 && (best === k || h[k] >= 2); }
+  const kc = tot(d.items).kcal; return (k === 'almuerzo' || k === 'cena') ? kc >= 350 : (k === 'desayuno' || k === 'merienda') ? kc < 450 && !/pollo|salm|ternera|cerdo|arroz|pasta|merluza|pescado/.test(norm(d.nombre)) : false;
+}
+/* ---------- objetivos calculados ---------- */
+const ACT = [['sedentaria', 'Sedentaria', 'oficina y casi sin moverte', 1.2], ['ligera', 'Ligera', 'entrenás 1–3 días', 1.375], ['moderada', 'Moderada', 'entrenás 3–5 días', 1.55], ['alta', 'Alta', '6–7 días o trabajo físico', 1.725]];
+const OBJ = [['perder', 'Perder grasa'], ['mantener', 'Mantener'], ['ganar', 'Ganar músculo']];
+function calcGoals(pf = S.prof || {}) {
+  const ib = S.inbody.slice().sort((a, b) => a.fecha < b.fecha ? 1 : -1)[0];
+  const w = latestW()?.kg ?? ib?.peso ?? null; if (!w && !ib) return null;
+  const peso = +(w || ib.peso);
+  const grasa = ib?.grasa_pct != null ? +ib.grasa_pct : ib?.masa_grasa != null && ib?.peso ? ib.masa_grasa / ib.peso * 100 : null;
+  const magra = grasa != null ? peso * (1 - grasa / 100) : null;
+  const bmrSrc = ib?.basal ? 'InBody' : magra ? 'fórmula Katch-McArdle con tu masa magra' : 'fórmula Mifflin (sin InBody)';
+  const bmr = ib?.basal ? +ib.basal : magra ? 370 + 21.6 * magra : 10 * peso + 6.25 * (pf.altura || 175) - 5 * 35 + 5;
+  const f = (ACT.find(a => a[0] === (pf.actividad || 'ligera')) || ACT[1])[3];
+  const T = trend(21), medido = T?.tdee && T.kdays >= 10 ? T.tdee : null;
+  const gasto = medido || bmr * f;
+  const obj = pf.objetivo || 'perder', def = (pf.deficit ?? 20) / 100;
+  let kcal = obj === 'perder' ? gasto * (1 - def) : obj === 'ganar' ? gasto * 1.1 : gasto;
+  kcal = Math.round(kcal / 10) * 10;
+  const pbase = magra || (pf.peso_obj ? +pf.peso_obj : peso * 0.8);
+  const prot = Math.round((magra ? (obj === 'perder' ? 2.3 : 2.0) * magra : 1.8 * pbase) / 5) * 5;
+  const gr = Math.round(Math.max(kcal * 0.25 / 9, 0.6 * pbase) / 5) * 5;
+  const carb = Math.max(0, Math.round((kcal - prot * 4 - gr * 9) / 4 / 5) * 5);
+  return { ib, peso, grasa, magra, bmr: Math.round(bmr), bmrSrc, f, medido: medido ? Math.round(medido) : null, gasto: Math.round(gasto), kcal, prot, gr, carb, bajoBasal: kcal < bmr, obj };
+}
 /* Texto de la sugerencia: qué aporta el plato frente a lo que falta del día, con reglas simples. */
 function explain(items, porcion, k, d) {
   const G = goals(), t = dayTot(d), x = tot(items, porcion), left = G.kcal - t.kcal, pl = G.p - t.p;
@@ -213,9 +249,9 @@ function planRow(p, k, d) {
   return `<div class="li pr"><div class="sp"><button class="tap" data-a="openPlan" data-id="${p.id}" data-m="${k}"><div class="nm"><span class="tag">plan</span> ${esc(ds.nombre)}${p.porcion != 1 ? ' <span class="mu">×' + porcL(+p.porcion) + '</span>' : ''}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}${nv > 1 ? ` · ${nv} variantes` : ''}</div></button><div class="why">${explain(ds.items, +p.porcion || 1, k, d)}</div></div>
     <div class="col"><button class="ok-b" data-a="logPlan" data-id="${p.id}" data-m="${k}">${ico.check} Comí</button>${nv > 1 || ds.items.some(i => i.alts?.length) ? `<button class="sw-b" data-a="planSwapSheet" data-id="${p.id}">${ico.swap} Cambiar</button>` : ''}</div></div>`;
 }
-function sugRow(dish, k, d) {
+function sugRow(dish, k) {
   const x = tot(dish.items);
-  return `<div class="li pr"><div class="sp"><button class="tap" data-a="openDish" data-id="${dish.id}" data-m="${k}"><div class="nm"><span class="tag mu2">idea</span> ${esc(dish.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div></button><div class="why">${explain(dish.items, 1, k, d)}</div></div><div class="col"><button class="ok-b" data-a="logDish" data-id="${dish.id}" data-m="${k}">${ico.check} Comí</button></div></div>`;
+  return `<div class="li idea"><span class="xs mu">Sin plan · idea:</span><button class="tap sp" data-a="openDish" data-id="${dish.id}" data-m="${k}"><span class="nm" style="font-weight:400">${esc(dish.nombre)}</span> <span class="xs mu">${fmt(x.kcal)} kcal · P ${r0(x.p)}</span></button></div>`;
 }
 function vHoy() {
   const d = S.day, G = goals(), t = dayTot(d), left = G.kcal - t.kcal, isT = d === todayS();
@@ -224,13 +260,14 @@ function vHoy() {
   const st = left < -100 ? ['Te pasaste', 'bad'] : t.kcal === 0 ? ['Sin registros', 'mu'] : (t.p < G.p * 0.5 && left < G.kcal * 0.35) ? ['Falta proteína', 'warn'] : ['En ritmo', 'ok'];
   const ms = dayMeals(d), dow = dOf(d).getDay(), pl = planOf(dow);
   const pk = pl.reduce((a, p) => a + planT(p).kcal, 0);
+  const used = new Set(), H = momHist();
   const moms = MOM.filter(([k]) => k !== 'snack' || ms.some(m => m.momento === 'snack') || pl.some(p => p.momento === 'snack'));
   const slots = moms.map(([k, l]) => {
     const list = ms.filter(m => m.momento === k);
     const pend = pl.filter(p => p.momento === k && !list.some(m => sameGroup(m.dish_id, p.dish_id)));
     const sk = list.reduce((a, m) => a + mealT(m).kcal, 0);
     let body = list.map(mealRow).join('') + pend.map(p => planRow(p, k, d)).join('');
-    if (!list.length && !pend.length) { const sug = k !== 'snack' && suggest(k, left); body = sug ? sugRow(sug, k, d) : `<div class="empty sm">Sin registrar${pl.length ? '' : ' · armá tu <a data-a="toPlan">plan semanal</a>'}</div>`; }
+    if (!list.length && !pend.length) { const sug = k !== 'snack' && suggest(k, left, used, H); if (sug) used.add(sug.grupo || sug.id); body = sug ? sugRow(sug, k) : `<div class="empty sm">Nada registrado</div>`; }
     return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="ib" data-a="fotoM" data-m="${k}" aria-label="Foto de ${l}" title="Agregar por foto">${ico.cam}</button><button class="addb" data-a="addTo" data-m="${k}">+ Agregar</button></div>${body}</div>`;
   }).join('');
   return `<section class="card hl cmp"><div class="row" style="gap:12px">${ring(r0(left), G.kcal)}<div class="sp" style="display:flex;flex-direction:column;gap:5px">
@@ -238,12 +275,13 @@ function vHoy() {
       ${mbar('Proteína', t.p, G.p, 'var(--p)')}${mbar('Carbohidratos', t.c, G.c, 'var(--c)')}${mbar('Grasa', t.g, G.g, 'var(--g)')}
       ${pl.length ? `<div class="xs mu">Plan del ${DIAL[dow].toLowerCase()}: ${fmt(pk)} kcal · ${pl.length} ${pl.length === 1 ? 'plato' : 'platos'}</div>` : ''}</div></div></section>
     <div class="qa"><button class="btn" data-a="tab" data-v="foto">${ico.cam} Agregar comida por foto</button><button class="btn alt" data-a="toPlan">Plan semanal</button></div>
+    ${!pl.length && isT ? `<section class="card cmp row nop"><div class="sp sm"><b>No tenés plan para el ${DIAL[dow].toLowerCase()}.</b> <span class="mu">Generalo con tus platos y tus objetivos.</span></div><button class="btn sm" data-a="genSheet">Generar semana</button></section>` : ''}
     <div class="ch" style="margin:4px 2px 0"><h2>Comidas</h2><span class="r">${ms.length} registradas${!moms.some(m => m[0] === 'snack') ? ' · <a data-a="addTo" data-m="snack">+ snack</a>' : ''}</span></div><div class="slots">${slots}</div>
     ${hoyEntreno()}`;
 }
-function suggest(k, left) {
+function suggest(k, left, used = new Set(), H = momHist()) {
   if (!S.dishes.length) return null;
-  const fit = S.dishes.filter(x => (!x.momento || x.momento === k) && tot(x.items).kcal <= Math.max(left + 60, 150));
+  const fit = S.dishes.filter(x => !used.has(x.grupo || x.id) && !dislikeIn(x) && fitsMom(x, k, H) && tot(x.items).kcal <= Math.max(left + 60, 150));
   return fit.sort((a, b) => b.usos - a.usos)[0] || null;
 }
 function hoyEntreno() {
@@ -277,11 +315,12 @@ function vPlan() {
     const es = pl.filter(p => p.momento === k), sk = es.reduce((a, p) => a + planT(p).kcal, 0);
     return `<div class="slot"><div class="sh"><b>${l}</b>${sk ? `<span class="mu">${fmt(sk)} kcal</span>` : ''}<span class="sp"></span><button class="addb" data-a="planAdd" data-m="${k}">+ Agregar</button></div>
       ${es.map(p => { const ds = dishOf(p.dish_id), x = planT(p), vs = variantsOf(ds);
-        return `<div class="li pe"><div class="sp"><button class="tap" data-a="editDish" data-id="${ds.id}"><div class="nm">${esc(ds.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div></button>
+        return `<div class="li pe"><div class="sp"><button class="tap" data-a="editDish" data-id="${ds.id}"><div class="nm">${esc(ds.nombre)}</div><div class="de">${fmt(x.kcal)} kcal · ${macs(x)}</div>${dislikeIn(ds) ? `<div class="xs warn">Lleva ${esc(dislikeIn(ds))} (no te gusta)</div>` : ''}</button>
           ${vs.length > 1 ? `<div class="vch"><span class="vl">Variante</span>${vs.map(v => `<button class="vc ${v.id === ds.id ? 'on' : ''}" data-a="planVar" data-id="${p.id}" data-d="${v.id}">${v.id === ds.id ? '✓ ' : ''}${esc(shortVar(v, vs))}${v.id !== ds.id ? ` <small>${sgn((tot(v.items).kcal - tot(ds.items).kcal) * (+p.porcion || 1))} kcal</small>` : ''}</button>`).join('')}</div>` : ''}</div>
           <div class="acts"><button class="pc" data-a="planPorc" data-id="${p.id}" aria-label="Cambiar porción"><small>Porción</small>×${porcL(+p.porcion || 1)}</button><button class="ib" data-a="planRm" data-id="${p.id}" aria-label="Quitar del plan" title="Quitar del plan">${ico.trash}</button></div></div>`; }).join('') || '<div class="empty sm">Nada planificado</div>'}</div>`;
   }).join('');
-  return days + sum + `<div class="slots">${slots}</div>
+  const gen = `<section class="card cmp row"><div class="sp"><b class="sm" style="font-size:12.5px">Generar la semana</b><div class="xs mu">Arma lunes a domingo con tus platos, tus objetivos y sin lo que no te gusta.</div></div><button class="btn sm" data-a="genSheet">Generar</button></section>`;
+  return days + gen + sum + `<div class="slots">${slots}</div>
     <div class="grid2"><button class="btn alt" data-a="copyDay" ${pl.length ? '' : 'disabled'}>Copiar ${DIA[dow]} a otros días</button><button class="btn alt" data-a="ctab" data-v="compras">Lista de compras</button></div>
     <div class="xs mu">Tocá un plato para editarlo. “Porción” cambia la cantidad (½ a 2). Si un plato tiene variantes, la marcada con ✓ es la de ese día; al lado de las otras ves cuántas kcal cambian.</div>`;
 }
@@ -763,19 +802,91 @@ function exSheet(onPick) {
 
 /* ---------- PERFIL ---------- */
 function vPerfil() {
-  const p = S.prof || {};
+  const p = S.prof || {}, cg = calcGoals(), has = 'objetivo' in p;
   head('Perfil', esc(S.user?.email || ''), '', S.back && S.back !== 'perfil' ? S.back : 'hoy');
-  return `<section class="card"><div class="ch"><h2>Objetivos</h2></div><div class="grid2">
+  const calc = !has ? `<div class="sm warn">Para calcular objetivos y guardar lo que no te gusta, ejecutá <code>supabase/migrations/004_objetivos.sql</code> en Supabase.</div>` : !cg ? '<div class="sm mu">Cargá tu peso o un InBody para calcular.</div>' : `
+    <div class="calc">
+      <div class="cr"><span>Metabolismo basal</span><b>${fmt(cg.bmr)} kcal</b><small>${esc(cg.bmrSrc)}${cg.ib ? ' · ' + dateLbl(cg.ib.fecha) : ''}</small></div>
+      ${cg.magra ? `<div class="cr"><span>Masa magra</span><b>${f1(cg.magra)} kg</b><small>${f1(cg.peso)} kg con ${f1(cg.grasa)} % de grasa</small></div>` : ''}
+      <div class="cr"><span>Gasto diario</span><b>${fmt(cg.gasto)} kcal</b><small>${cg.medido ? 'medido con tu peso y lo que registraste (más fiable que la fórmula)' : `basal × ${fmt(cg.f, 3)} por actividad`}</small></div>
+      <div class="cr"><span>${cg.obj === 'perder' ? `Déficit ${p.deficit ?? 20} %` : cg.obj === 'ganar' ? 'Superávit 10 %' : 'Mantenimiento'}</span><b>${fmt(cg.kcal)} kcal</b><small>${cg.obj === 'perder' ? `≈ ${f1((cg.gasto - cg.kcal) * 7 / 7700)} kg menos por semana` : ''}</small></div>
+    </div>
+    <div class="grid4"><div class="tile"><div class="l">kcal</div><div class="v">${fmt(cg.kcal)}</div></div><div class="tile"><div class="l cp">Proteína</div><div class="v">${cg.prot} g</div></div><div class="tile"><div class="l cc">Carbos</div><div class="v">${cg.carb} g</div></div><div class="tile"><div class="l cg">Grasa</div><div class="v">${cg.gr} g</div></div></div>
+    <div class="xs mu">Proteína: ${cg.magra ? `${cg.obj === 'perder' ? '2,3' : '2'} g por kg de masa magra` : '1,8 g por kg'}. Grasa: 25 % de las kcal (mínimo 0,6 g/kg). Carbos: el resto.</div>
+    ${cg.bajoBasal ? '<div class="sm warn">Queda por debajo de tu metabolismo basal: sirve un tiempo, pero no conviene sostenerlo meses. Probá un déficit menor.</div>' : ''}
+    <button class="btn full" data-a="applyCalc">Usar estos objetivos</button>`;
+  return `<section class="card cmp"><div class="ch"><h2>Objetivo</h2><span class="r">la base del plan semanal</span></div>
+      ${has ? `<div class="seg wide" style="margin-bottom:8px">${OBJ.map(([k, l]) => `<button class="${(p.objetivo || 'perder') === k ? 'on' : ''}" data-a="setObj" data-v="${k}">${l}</button>`).join('')}</div>
+      <label class="fl">Actividad<select class="in" data-ch="setAct">${ACT.map(([k, l, d]) => `<option value="${k}" ${(p.actividad || 'ligera') === k ? 'selected' : ''}>${l} · ${d}</option>`).join('')}</select></label>
+      ${(p.objetivo || 'perder') === 'perder' ? `<div class="fl" style="margin-top:8px">Déficit<div class="seg wide">${[[15, 'Suave'], [20, 'Moderado'], [25, 'Fuerte']].map(([v, l]) => `<button class="${(p.deficit ?? 20) === v ? 'on' : ''}" data-a="setDef" data-v="${v}">${l} · ${v} %</button>`).join('')}</div></div>` : ''}` : ''}
+      <div class="ch" style="margin-top:10px"><h2>Cálculo sugerido</h2></div>${calc}</section>
+    <section class="card cmp"><div class="ch"><h2>Tus objetivos actuales</h2><span class="r">editables a mano</span></div><div class="grid2">
       <label class="fl">Nombre<input class="in" id="pf-nombre" value="${esc(p.nombre)}"></label><label class="fl">kcal por día<input class="in" id="pf-kcal" type="number" inputmode="numeric" value="${p.kcal}"></label>
       <label class="fl">Proteína (g/día)<input class="in" id="pf-prot" type="number" inputmode="numeric" value="${p.prot}"></label><label class="fl">Peso objetivo (kg)<input class="in" id="pf-peso_obj" type="number" inputmode="decimal" value="${p.peso_obj ?? ''}"></label>
       <label class="fl">% carbohidratos<input class="in" id="pf-pct_c" type="number" inputmode="numeric" value="${p.pct_c}"></label><label class="fl">% grasa<input class="in" id="pf-pct_g" type="number" inputmode="numeric" value="${p.pct_g}"></label>
       <label class="fl">Altura (cm)<input class="in" id="pf-altura" type="number" inputmode="numeric" value="${p.altura ?? ''}"></label><label class="fl">Pesos del gimnasio<select class="in" id="pf-unidad"><option value="kg" ${p.unidad === 'kg' ? 'selected' : ''}>kg</option><option value="lb" ${p.unidad === 'lb' ? 'selected' : ''}>lb</option></select></label></div>
       <div class="xs mu" style="margin-top:6px">Con ${fmt(p.kcal)} kcal: carbohidratos ${goals().c} g y grasa ${goals().g} g por día.</div>
       <button class="btn full" style="margin-top:10px" data-a="saveProf">Guardar</button></section>
+    <section class="card cmp"><div class="ch"><h2>No me gusta</h2><span class="r">el plan no los usa</span></div>
+      <div class="dl">${dislikes().map((t, i) => `<span class="dk">${esc(t)}<button data-a="dislikeRm" data-i="${i}" aria-label="Quitar ${esc(t)}">×</button></span>`).join('') || '<span class="sm mu">Nada todavía. También te lo pregunto cuando quitás un ingrediente de un plato.</span>'}</div>
+      <div class="row" style="margin-top:8px"><input class="in sp" id="dl-in" placeholder="Ej. brócoli, atún, champiñones" style="height:36px" ${has ? '' : 'disabled'}><button class="btn alt sm" style="height:36px" data-a="dislikeAddIn" ${has ? '' : 'disabled'}>Agregar</button></div></section>
     <section class="card row"><div class="sp"><b>Balanza Renpho</b><div class="xs mu">Peso automático con un Atajo de iPhone</div></div><button class="btn alt sm" data-a="renpho">Configurar</button></section>
     <section class="card"><div class="ch"><h2>Cuenta</h2></div><div class="grid2"><button class="btn alt" data-a="chPass">Cambiar contraseña</button><button class="btn danger" data-a="logout">Cerrar sesión</button></div></section>`;
 }
 
+/* ---------- generar el plan semanal ---------- */
+const SHARE = { desayuno: 0.25, almuerzo: 0.35, merienda: 0.12, cena: 0.28 };
+function genWeek(days, moms) {
+  const G = goals(), H = momHist(), uses = {}, last = {}, out = [];
+  const ok = S.dishes.filter(d => !dislikeIn(d) && d.items.length);
+  const fam = d => d.grupo || d.id;
+  const cands = {};
+  moms.forEach(k => { let c = ok.filter(d => fitsMom(d, k, H)); if (!c.length) c = ok.filter(d => !d.momento && !H[fam(d)]); cands[k] = c; });
+  out.missing = moms.filter(k => !cands[k].length);
+  moms = moms.filter(k => cands[k].length); if (!moms.length) return out;
+  const share = moms.reduce((a, k) => a + SHARE[k], 0);
+  days.forEach(dia => {
+    const opts = moms.map(k => {
+      const tgt = G.kcal * SHARE[k] / share;
+      return cands[k].map(d => { const t = tot(d.items); const por = PORC.reduce((b, v) => Math.abs(t.kcal * v - tgt) < Math.abs(t.kcal * b - tgt) ? v : b, 1);
+        const rep = (uses[fam(d)] || 0) * 0.35 + (last[k] === fam(d) ? 1 : 0);
+        return { k, d, por, t: tot(d.items, por), sc: Math.abs(t.kcal * por - tgt) / tgt + rep - Math.min(1, t.p * por / (G.p * SHARE[k] / share)) * 0.4 };
+      }).sort((a, b) => a.sc - b.sc).slice(0, 6);
+    });
+    let best = null;
+    const walk = (i, pick) => {
+      if (i === opts.length) {
+        const T = pick.reduce((a, o) => ({ kcal: a.kcal + o.t.kcal, p: a.p + o.t.p, g: a.g + o.t.g }), { kcal: 0, p: 0, g: 0 });
+        const fams = pick.map(o => fam(o.d)); const dup = fams.length - new Set(fams).size;
+        const sc = Math.abs(T.kcal - G.kcal) / G.kcal * 3 + Math.max(0, G.p - T.p) / G.p * 4 + Math.max(0, T.g - G.g * 1.15) / G.g * 1.5 + dup * 1.5 + pick.reduce((a, o) => a + (uses[fam(o.d)] || 0) * 0.3 + (last[o.k] === fam(o.d) ? 0.8 : 0), 0);
+        if (!best || sc < best.sc) best = { sc, pick: pick.slice() }; return;
+      }
+      for (const o of opts[i]) { pick.push(o); walk(i + 1, pick); pick.pop(); }
+    };
+    walk(0, []);
+    best.pick.forEach(o => { uses[fam(o.d)] = (uses[fam(o.d)] || 0) + 1; last[o.k] = fam(o.d); out.push({ dia, ...o }); });
+  });
+  return out;
+}
+function genSheet() {
+  if (!S.planOk) return toast('Primero ejecutá 003_plan.sql en Supabase', true);
+  const G = goals(), ok = S.dishes.filter(d => !dislikeIn(d)).length;
+  sheet(`<div class="row"><h3 class="sp">Generar plan semanal</h3><button class="x" data-a="closeSheet" aria-label="Cerrar">×</button></div>
+    <div class="tile"><div class="l">Objetivo por día · <a data-a="perfil">ajustar</a></div><div class="sm"><b>${fmt(G.kcal)} kcal</b> · P ${G.p} g · C ${G.c} g · G ${G.g} g</div></div>
+    <div class="sm i2">Usa tus ${ok} platos${dislikes().length ? ` (sin los que llevan ${esc(dislikes().join(', '))})` : ''}, ajusta la porción de cada uno para acercarse a las kcal del día, prioriza la proteína y evita repetir el mismo plato seguido.</div>
+    ${ok < 6 ? `<div class="sm warn">Con ${ok} platos se van a repetir mucho. Guardá más platos para tener variedad.</div>` : ''}
+    <label class="fl">Días<select class="in" id="gn-d"><option value="all">Toda la semana (reemplaza el plan)</option><option value="lv">Lunes a viernes</option><option value="empty">Solo los días vacíos</option></select></label>
+    <div class="fl">Comidas<div class="days pick" style="grid-template-columns:repeat(4,1fr)">${['desayuno', 'almuerzo', 'merienda', 'cena'].map(k => `<label><input type="checkbox" value="${k}" checked><span><b>${momL(k)}</b><small>${Math.round(SHARE[k] * 100)} %</small></span></label>`).join('')}</div></div>
+    <button class="btn full" data-a="genDo">Generar</button>`);
+}
+async function saveObj() { const { error } = await sb.from('profiles').update({ objetivo: S.prof.objetivo, actividad: S.prof.actividad, deficit: S.prof.deficit }).eq('user_id', S.user.id); dbErr(error); }
+async function saveDislikes(l) { const { data, error } = await sb.from('profiles').update({ no_gusta: l }).eq('user_id', S.user.id).select().single(); if (await dbErr(error, /no_gusta/.test(error?.message || '') ? 'Falta ejecutar 004_objetivos.sql' : undefined)) return false; S.prof = data; render(); return true; }
+async function addDislike(t) { if (dislikes().map(norm).includes(norm(t))) return; if (await saveDislikes(dislikes().concat(t))) { const n = S.dishes.filter(d => dislikeIn(d)).length; toast(`${t} en "No me gusta"${n ? ` · ${n} ${n === 1 ? 'plato lo lleva' : 'platos lo llevan'}` : ''}`); } }
+function dislikeSheet(t) {
+  sheet(`<div class="row"><h3 class="sp">¿Agregar a “No me gusta”?</h3><button class="x" data-a="closeSheet" aria-label="Cerrar">×</button></div>
+    <div class="sm i2">El plan semanal no va a usar platos que lo lleven, y las ideas tampoco. Podés acortarlo para que abarque más (ej. “brócoli” en vez de “brócoli al vapor”).</div>
+    <input class="in" id="dk-v" value="${esc(t)}"><div class="grid2"><button class="btn alt" data-a="closeSheet">No, solo esta vez</button><button class="btn" data-a="dislikeSave">Sí, no me gusta</button></div>`);
+}
 /* ---------- acciones ---------- */
 const A = {
   tab: el => { const v = el.dataset.v || el.dataset.tab; if (v === 'comidas') S.q = ''; go(v); if (v === 'foto' && !S.foto) A.pickPhoto(); },
@@ -785,6 +896,30 @@ const A = {
   day: el => { const n = +el.dataset.n, d = addDays(S.day, n); if (d > todayS()) return; S.day = d; if (d < S.mealsFrom) loadMeals(addDays(d, -30)).then(render); render(); },
   filt: el => { S.filt = el.dataset.v; render(); },
   addTo: el => { S.momento = el.dataset.m; S.q = ''; S.ctab = 'platos'; go('comidas'); },
+  genSheet,
+  genDo: async () => {
+    const mode = $('gn-d').value, moms = [...document.querySelectorAll('#sheet .pick input:checked')].map(i => i.value);
+    if (!moms.length) return toast('Elegí al menos una comida', true);
+    let days = mode === 'lv' ? [1, 2, 3, 4, 5] : DOW.slice(); if (mode === 'empty') days = days.filter(d => !planOf(d).length);
+    if (!days.length) return toast('No hay días vacíos', true);
+    const gen = genWeek(days, moms); if (!gen.length) return toast('No encontré platos que encajen. Guardá más platos o revisá "No me gusta".', true);
+    const prev = S.plan.filter(p => days.includes(p.dia) && moms.includes(p.momento));
+    if (prev.length) { const { error } = await sb.from('plan').delete().in('id', prev.map(p => p.id)); if (await dbErr(error)) return; }
+    const rows = gen.map((o, i) => ({ dia: o.dia, momento: o.k, dish_id: o.d.id, porcion: o.por, orden: 0 }));
+    const { data, error } = await sb.from('plan').insert(rows).select(); if (await dbErr(error)) return;
+    S.plan = S.plan.filter(p => !prev.includes(p)).concat(data); closeSheet(); S.ctab = 'plan'; if (S.pday == null) S.pday = new Date().getDay(); go('comidas');
+    toast(`Plan generado: ${days.length} ${days.length === 1 ? 'día' : 'días'}${gen.missing.length ? ` · sin platos para ${gen.missing.map(momL).join(' y ').toLowerCase()}` : ''}`, false, ['Deshacer', async () => {
+      await sb.from('plan').delete().in('id', data.map(p => p.id)); let back = [];
+      if (prev.length) { const r = await sb.from('plan').insert(prev).select(); back = r.data || []; }
+      S.plan = S.plan.filter(p => !data.some(x => x.id === p.id)).concat(back); render(); }]);
+  },
+  setObj: el => { S.prof.objetivo = el.dataset.v; saveObj(); render(); },
+  setDef: el => { S.prof.deficit = +el.dataset.v; saveObj(); render(); },
+  applyCalc: async () => { const cg = calcGoals(); if (!cg) return; const row = { kcal: cg.kcal, prot: cg.prot, pct_g: Math.round(cg.gr * 9 / cg.kcal * 100), pct_c: Math.round(cg.carb * 4 / cg.kcal * 100) }; row.pct_p = Math.max(0, 100 - row.pct_g - row.pct_c);
+    const { data, error } = await sb.from('profiles').update(row).eq('user_id', S.user.id).select().single(); if (await dbErr(error)) return; S.prof = data; toast(`Objetivos: ${fmt(cg.kcal)} kcal · P ${cg.prot} · C ${cg.carb} · G ${cg.gr}`); render(); },
+  dislikeAddIn: () => { const v = $('dl-in').value.trim(); if (v) addDislike(v); },
+  dislikeRm: async el => { const l = dislikes().slice(); l.splice(+el.dataset.i, 1); await saveDislikes(l); },
+  dislikeSave: () => { const v = $('dk-v').value.trim(); closeSheet(); if (v) addDislike(v); },
   toPlan: () => { S.ctab = 'plan'; S.pday = dOf(S.day).getDay(); go('comidas'); },
   ctab: el => { S.ctab = el.dataset.v; if (S.ctab === 'plan' && S.pday == null) S.pday = new Date().getDay(); if (S.view !== 'comidas') go('comidas'); else { render(); window.scrollTo(0, 0); } },
   pday: el => { S.pday = +el.dataset.v; render(); },
@@ -885,7 +1020,7 @@ const A = {
   viewFoto: el => { const p = el.dataset.p, u = S.urls[p]; if (!u) return; const d = S.dishes.find(x => x.foto === p);
     sheet(`<img src="${u}" alt="" style="width:100%;border-radius:12px;max-height:70vh;object-fit:contain;background:#000">${d ? `<div class="row"><b class="sp">${esc(d.nombre)}</b><span class="mu">${fmt(tot(d.items).kcal)} kcal</span></div><div class="grid2"><button class="btn alt" data-a="editDish" data-id="${d.id}">Editar plato</button><button class="btn" data-a="logDish" data-id="${d.id}" data-m="${S.momento || defMom()}">Registrar</button></div>` : '<button class="btn alt full" data-a="closeSheet">Cerrar</button>'}`); },
   gr: el => { const it = S.draft.items[+el.dataset.i]; const g = Number(it.gr) || 0; const st = g < 30 ? 5 : 10; it.gr = Math.max(0, Math.round((g + st * +el.dataset.n) / st) * st); const inp = el.parentNode.querySelector('input'); if (inp) inp.value = it.gr; refreshTotals(); },
-  rmItem: el => { S.draft.items.splice(+el.dataset.i, 1); render(); },
+  rmItem: el => { const it = S.draft.items.splice(+el.dataset.i, 1)[0]; render(); if (it && 'objetivo' in (S.prof || {}) && S.view === 'editor') { const t = baseName(it.nombre); if (t && !dislikes().map(norm).includes(norm(t))) toast(`Quitaste ${it.nombre}`, false, ['¿No te gusta?', () => dislikeSheet(t)]); } },
   porc: el => { S.draft.porcion = +el.dataset.v; render(); },
   addFood: addFoodSheet,
   pickFood: el => { const f = S.foods.find(x => x.id === el.dataset.id); if (f) addItem(foodItem(f)); },
@@ -1029,6 +1164,7 @@ document.addEventListener('change', e => {
   const t = e.target, k = t.dataset?.ch; if (!k) return;
   if (k === 'momento') { S.momento = t.value; render(); }
   else if (k === 'drMom') { S.draft.momento = t.value; render(); }
+  else if (k === 'setAct') { S.prof.actividad = t.value; saveObj(); render(); }
   else if (k === 'shop') { const ck = shopChk(); t.checked ? ck.add(t.dataset.k) : ck.delete(t.dataset.k); try { localStorage.setItem('pf_shop', JSON.stringify([...ck])); } catch (e) { /* sin almacenamiento */ } t.closest('label').classList.toggle('done', t.checked); }
   else if (k === 'rDia') { const r = S.routines.find(x => x.id === t.dataset.id); r.dia = t.value === '' ? null : +t.value; saveRoutineSoon(r); }
 });

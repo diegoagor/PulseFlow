@@ -16,6 +16,10 @@ create table if not exists public.profiles (
   renpho_token text not null unique default md5(random()::text || clock_timestamp()::text),
   created_at timestamptz not null default now()
 );
+alter table public.profiles add column if not exists objetivo text not null default 'perder';
+alter table public.profiles add column if not exists actividad text not null default 'ligera';
+alter table public.profiles add column if not exists deficit int not null default 20;
+alter table public.profiles add column if not exists no_gusta jsonb not null default '[]'::jsonb;
 
 -- Valores por 100 g.
 create table if not exists public.foods (
